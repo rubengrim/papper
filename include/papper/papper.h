@@ -84,6 +84,12 @@ inline void unregister_sink(SinkRef sink)
                                event);
 }
 
+inline void set_min_level(const LogLevel level)
+{
+    detail::SinkStore::get_or_create_instance().set_min_level_for_all_sinks(
+        level);
+}
+
 // Sets the pattern for all sinks
 template <detail::StaticString PatternStr, size_t MaxFields = 16,
           size_t MaxFmtStrLen = 1000>
@@ -139,11 +145,6 @@ inline void set_thread_name(std::string_view name)
         = detail::SetThreadNameData{ .name = name.data(),
                                      .name_size = name.size() };
     detail::push_control_event(detail::ControlEventType::SetThreadName, event);
-}
-
-inline void set_level(const LogLevel level)
-{
-    detail::Backend::get_or_create_instance().set_new_minimum_log_level(level);
 }
 
 // Returns true if pinning was successful, false otherwise

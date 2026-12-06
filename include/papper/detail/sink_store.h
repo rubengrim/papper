@@ -7,6 +7,7 @@
 
 #include "diagnostics.h"
 #include "papper/detail/color.h"
+#include "papper/detail/level.h"
 #include "papper/detail/pattern.h"
 #include "sink_base.h"
 
@@ -101,8 +102,17 @@ class SinkStore
         return _sinks[id];
     }
 
-    // Sets the colors for all sinks and also the default for sinks created in
-    // the future
+    // Sets the min severity level for all sinks and also the default for sinks
+    // created in the future
+    void set_min_level_for_all_sinks(LogLevel level)
+    {
+        update_default_and_apply_to_all_sinks(
+            [&] { _min_level_default = level; },
+            [&](SinkBase& sink) { sink.set_min_level(level); });
+    }
+
+    // Sets the pattern formatter for all sinks and also the default for sinks
+    // created in the future
     void set_pattern_for_all_sinks(
         std::unique_ptr<PatternFormatterBase> pattern_formatter)
     {
@@ -210,6 +220,7 @@ class SinkStore
     std::string _sink_names[PAPPER_MAX_NUM_SINKS];
     SinkRef _sinks[PAPPER_MAX_NUM_SINKS];
 
+    LogLevel _min_level_default;
     std::unique_ptr<PatternFormatterBase> _pattern_default;
     ColorConfig _colors_default;
     bool _colors_enabled_default;

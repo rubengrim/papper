@@ -314,11 +314,6 @@ class Backend
         return state == State::Shutdown || state == State::ShuttingDown;
     }
 
-    void set_new_minimum_log_level(const LogLevel new_level)
-    {
-        _min_log_level.store(new_level, std::memory_order_release);
-    }
-
   private:
     void set_sleep_duration(const std::chrono::system_clock::duration duration)
     {
@@ -398,7 +393,9 @@ class Backend
         }
 
         if (current == nullptr)
+        {
             return; // node was not found in list
+        }
 
         previous->next = current->next;
 
@@ -448,9 +445,13 @@ class Backend
         Codec<StaticDataRef<std::atomic<ThreadControlEventStatus>>>::decode(
             buffer, ctrl_event_status);
 
-        // Claim the event. If the pushing thread already abandoned it (during
-        // shutdown), it has reclaimed ownership of the payload, so the event
-        // must be skipped without touching the payload or the status
+        // Try to set the state to Processing via a CAS, which will let the
+        // producer know that the backend has claimed responsibility for memory
+        // cleanup.
+        // If the producer has set the state to Abandoned before this point
+        // (for instance if the backend has entered shutdown), the CAS will
+        // fail here and the backend should not touch any event memory because
+        // the producer might have freed it
         ThreadControlEventStatus expected = ThreadControlEventStatus::InQueue;
         if (!ctrl_event_status->compare_exchange_strong(
                 expected,
@@ -533,12 +534,6 @@ class Backend
         _log_message_formatting_buffer.clear();
         header.static_data->decoding_fn(_log_message_formatting_buffer,
                                         buffer);
-
-        if (header.static_data->level
-            < _min_log_level.load(std::memory_order_acquire))
-        {
-            return total_event_size; // Drop the event if too low level
-        }
 
         MessageData message_data = {
             .level = header.static_data->level,
@@ -796,7 +791,6 @@ class Backend
     std::vector<SinkRef> _active_sinks;
     Clock _clock;
     fmt::memory_buffer _log_message_formatting_buffer;
-    std::atomic<LogLevel> _min_log_level = LogLevel::Trace;
     std::chrono::system_clock::duration _sleep_duration
         = std::chrono::microseconds(100);
     std::thread _backend_thread;

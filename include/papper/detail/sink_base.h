@@ -5,6 +5,7 @@
 
 #include "papper/detail/color.h"
 #include "papper/detail/control_events.h"
+#include "papper/detail/level.h"
 #include "papper/detail/pattern.h"
 
 namespace papper::detail
@@ -25,6 +26,24 @@ class SinkBase
     virtual void write(const MessageData&) = 0;
     virtual void flush() = 0;
 
+    void set_min_level(LogLevel level)
+    {
+        LogLevel* level_ptr = new LogLevel{ level };
+        ControlEvent event;
+        event.callback_event = CallbackEventData{
+            .cb =
+                [](void* self, void* level, void*) {
+                    ((SinkBase*)self)->_min_level = *(LogLevel*)level;
+                },
+            .arg1 = this,
+            .arg2 = level_ptr,
+            .arg3 = nullptr,
+        };
+
+        push_control_event(ControlEventType::Callback, event);
+        delete level_ptr;
+    }
+
     template <StaticString PatternStr, size_t MaxFields = 16,
               size_t MaxFmtStrLen = 1000>
     auto set_pattern()
@@ -39,25 +58,16 @@ class SinkBase
         ControlEvent event;
         event.callback_event = CallbackEventData{
             .cb =
-                [](void* self, void* colors_void, void*) {
-                    // Copy the color config into the sink then delete the
-                    // passed pointer
-                    const ColorConfig* colors
-                        = (const ColorConfig*)colors_void;
-                    ((SinkBase*)self)->_colors = *colors;
-                    delete colors;
+                [](void* self, void* colors, void*) {
+                    ((SinkBase*)self)->_colors = *(ColorConfig*)colors;
                 },
             .arg1 = this,
             .arg2 = colors_ptr,
             .arg3 = nullptr,
         };
 
-        if (push_control_event(ControlEventType::Callback, event)
-            == ControlEventResult::NotProcessed)
-        {
-            // Callback never ran so we need to delete the memory
-            delete colors_ptr;
-        }
+        push_control_event(ControlEventType::Callback, event);
+        delete colors_ptr;
     }
 
     void enable_colors()
@@ -91,7 +101,8 @@ class SinkBase
     }
 
   private:
-    // Called by SinkStore after this sink has been constructed to set defaults
+    // Must be called by SinkStore after this sink has been constructed to set
+    // defaults
     void init(const uint32_t id, std::unique_ptr<PatternFormatterBase> pattern,
               const ColorConfig& colors, bool colors_enabled)
     {
@@ -129,19 +140,25 @@ class SinkBase
     }
 
   protected:
+    // These are initialized by init() from SinkStore
     uint32_t _id;
+    LogLevel _min_level;
     std::unique_ptr<PatternFormatterBase> _pattern_formatter;
     ColorConfig _colors;
-    bool _colors_enabled = true;
+    bool _colors_enabled;
 };
 
 class ConsoleSink : public SinkBase
 {
     void write(const MessageData& data) override
     {
-        _pattern_formatter->format(data, _colors, _colors_enabled, _buffer);
-        _buffer.push_back('\n');
-        flush();
+        if (data.level >= _min_level)
+        {
+            _pattern_formatter->format(
+                data, _colors, _colors_enabled, _buffer);
+            _buffer.push_back('\n');
+            flush();
+        }
     }
 
     void flush() override

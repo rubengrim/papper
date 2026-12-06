@@ -1,6 +1,7 @@
 - Crash handling
 - (Set custom level name)
 - Aliasing penalties in Codec? (check quill Codec.h)
-- Move min level to new sink system
+- Aggregate min sink levels (and tag filters) from all sinks into the backend to be able to filter messages out earlier 
+
 
 (sudo cpupower frequency-set -g performance)
