@@ -38,8 +38,6 @@ inline size_t get_str_len_bounded(const char* str, const uint32_t max_length)
     {
         return (size_t)(end - str);
     }
-
-    return 0;
 }
 
 template <typename T>
@@ -58,7 +56,7 @@ inline constexpr bool enable_simple_codec = false;
 // Arithmetics, enums, void pointers, and chrono durations/time points can be
 // encoded by a simple memcpy
 // Any additional types that should take this path can specialize
-// enable_simple_codec() to return true
+// enable_simple_codec with true
 template <typename T>
 concept CanUseSimpleEncoding
     = (std::is_arithmetic_v<T> || std::is_enum_v<T> || std::same_as<T, void*>
@@ -82,15 +80,16 @@ struct Codec
         return sizeof(ArgT);
     }
 
-    static void encode(std::byte*& buffer, const ArgT& arg, const size_t size)
+    static void encode(std::byte*& buffer, const ArgT& value,
+                       const size_t size)
     {
-        std::memcpy(buffer, &arg, size);
+        std::memcpy(buffer, &value, size);
         buffer += size;
     }
 
-    static void decode(const std::byte*& buffer, DecodedT& arg)
+    static void decode(const std::byte*& buffer, DecodedT& value)
     {
-        std::memcpy(&arg, buffer, sizeof(ArgT));
+        std::memcpy(&value, buffer, sizeof(ArgT));
         buffer += sizeof(ArgT);
     }
 };
@@ -104,17 +103,18 @@ struct Codec<ArgT>
 {
     using DecodedT = std::string_view;
 
-    static size_t encoded_size(const ArgT& arg)
+    static size_t encoded_size(const ArgT& value)
     {
-        return get_str_len(arg) + 1;
+        return get_str_len(value) + 1;
     }
 
-    static void encode(std::byte*& buffer, const ArgT& arg, const size_t size)
+    static void encode(std::byte*& buffer, const ArgT& value,
+                       const size_t size)
     {
         // If not nullptr, copy the string content excluding end marker
-        if (arg != nullptr)
+        if (value != nullptr)
         {
-            std::memcpy(buffer, arg, size - 1);
+            std::memcpy(buffer, value, size - 1);
         }
 
         // In all cases, even when nullptr, append \0
@@ -123,12 +123,97 @@ struct Codec<ArgT>
         buffer += size;
     }
 
-    static void decode(const std::byte*& buffer, DecodedT& arg)
+    static void decode(const std::byte*& buffer, DecodedT& value)
     {
         const char* str = reinterpret_cast<const char*>(buffer);
         const size_t len = get_str_len(str) + 1;
         buffer += len;
-        arg = std::string_view{ str, len - 1 };
+        value = std::string_view{ str, len - 1 };
     }
 };
+
+/*
+ * char[N]
+ */
+template <typename ArgT>
+    requires std::is_array_v<ArgT>
+             && std::is_same_v<std::remove_cvref_t<std::remove_extent_t<ArgT>>,
+                               char>
+struct Codec<ArgT>
+{
+    constexpr static size_t N = std::extent_v<ArgT>;
+
+    using DecodedT = std::string_view;
+
+    static size_t encoded_size(const ArgT& value)
+    {
+        // Add 1 because get_str_len_bounded() does not count the \0, even for
+        // char arrays
+        return get_str_len_bounded(value, N) + 1;
+    }
+
+    static void encode(std::byte*& buffer, const ArgT& value,
+                       const size_t size)
+    {
+        if (size > N)
+        {
+            // The array does not contain \0
+            std::memcpy(buffer, value, N);
+            buffer[N] = (std::byte)'\n';
+        }
+        else
+        {
+            std::memcpy(buffer, value, size);
+        }
+
+        buffer += size;
+    }
+
+    static void decode(const std::byte*& buffer, DecodedT& value)
+    {
+        const char* str = reinterpret_cast<const char*>(buffer);
+        const size_t len = get_str_len_bounded(str, N) + 1;
+        buffer += len;
+        value = std::string_view{ str, len - 1 };
+    }
+};
+
+/*
+ * std::string, std::string_view
+ */
+template <typename ArgT>
+    requires std::is_same_v<std::remove_cv_t<ArgT>, std::string>
+             || std::is_same_v<std::remove_cv_t<ArgT>, std::string_view>
+struct Codec<ArgT>
+{
+    using DecodedT = std::string_view;
+
+    static size_t encoded_size(const ArgT& value)
+    {
+        return sizeof(uint32_t) + value.length();
+    }
+
+    static void encode(std::byte*& buffer, const ArgT& value, const size_t)
+    {
+        const uint32_t len = (uint32_t)value.length();
+        std::memcpy(buffer, &len, sizeof(uint32_t));
+        buffer += sizeof(uint32_t);
+        if (len > 0) [[likely]]
+        {
+            std::memcpy(buffer, value.data(), len);
+        }
+        buffer += len;
+    }
+
+    static void decode(const std::byte*& buffer, DecodedT& value)
+    {
+        uint32_t len;
+        std::memcpy(&len, buffer, sizeof(uint32_t));
+        buffer += sizeof(uint32_t);
+        const char* str = reinterpret_cast<const char*>(buffer);
+        value = std::string_view{ str, len };
+        buffer += len;
+    }
+};
+
 }

@@ -132,7 +132,7 @@ class SinkHandler
     }
 
     void set_new_pattern_formatter(
-        std::unique_ptr<const PatternFormatterBase> formatter)
+        std::unique_ptr<PatternFormatterBase> formatter)
     {
         _pattern_formatter.set_new_pattern_formatter(std::move(formatter));
     }

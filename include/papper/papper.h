@@ -2,81 +2,124 @@
 
 // IWYU pragma: always_keep
 
+#include <memory>
+#include <string_view>
+
 #include "detail/core.h"
+#include "detail/diagnostics.h"
 #include "papper/detail/control_events.h"
 #include "papper/detail/globals.h"
-#include "papper/detail/sink.h"
-#include <string_view>
+#include "papper/detail/pattern.h"
+#include "papper/detail/sink_base.h"
+#include "papper/detail/sink_store.h"
 
 namespace papper
 {
 
-inline void set_sink(FILE* file)
+template <typename SinkT, typename... ConstructionArgs>
+    requires std::derived_from<SinkT, detail::SinkBase>
+SinkRef get_or_create_sink(std::string_view name, ConstructionArgs... args)
 {
-    detail::ControlEvent event;
-    event.sink = detail::SinkEvent{
-        .file = file,
-    };
-    detail::push_control_event(detail::ControlEventType::Sink, event);
+    return detail::SinkStore::get_or_create_instance()
+        .get_or_create_sink<SinkT>(name, args...);
 }
 
-// Returns 0 on success, errno if file opening failed
-[[nodiscard]] inline int set_sink(const char* filename,
-                                  const bool truncate = false)
+template <typename... Sinks>
+    requires(std::is_same_v<Sinks, SinkRef> && ...)
+inline void set_sinks(Sinks... sinks)
 {
-    FILE* new_sink = fopen(filename, truncate ? "w" : "a");
-    if (!new_sink)
+    bool found_null_sink = false;
+    auto check_if_null = [&found_null_sink](SinkRef sink) {
+        if (sink == nullptr)
+        {
+            found_null_sink = true;
+        }
+    };
+    (check_if_null(sinks), ...);
+    if (found_null_sink)
     {
-        return errno;
+        detail::diagnostics::report(
+            DiagnosticLevel::Warning,
+            "Called set_sinks() with at least one invalid sink (nullptr). "
+            "Ignoring the call.");
+        return;
     }
 
-    set_sink(new_sink);
-
-    return 0;
+    const uint64_t mask = detail::pack_sinks_into_id_mask(sinks...);
+    detail::ControlEvent event;
+    event.sink = detail::SinkEventData{ .sink_id_mask = mask };
+    detail::push_control_event(detail::ControlEventType::SetSinks, event);
 }
 
-inline void set_flush_behaviour(const FlushConfig& flush_config)
+inline void register_sink(SinkRef sink)
 {
-    detail::ControlEvent event;
-    event.flush_behaviour = {
-        .mode = flush_config.flush_mode,
-        .buffer_size = flush_config.buffer_size,
-        .max_flush_interval_ms = flush_config.max_flush_interval_ms,
-    };
+    if (sink == nullptr)
+    {
+        detail::diagnostics::report(DiagnosticLevel::Warning,
+                                    "Called register_sink() with an invalid "
+                                    "sink (nullptr). Ignoring the call.");
+        return;
+    }
 
-    detail::push_control_event(detail::ControlEventType::FlushBehaviour,
+    const uint64_t mask = detail::pack_sinks_into_id_mask(sink);
+    detail::ControlEvent event;
+    event.sink = detail::SinkEventData{ .sink_id_mask = mask };
+    detail::push_control_event(detail::ControlEventType::RegisterSink, event);
+}
+
+inline void unregister_sink(SinkRef sink)
+{
+    if (sink == nullptr)
+    {
+        detail::diagnostics::report(DiagnosticLevel::Warning,
+                                    "Called unregister_sink() with an invalid "
+                                    "sink (nullptr). Ignoring the call.");
+        return;
+    }
+
+    const uint64_t mask = detail::pack_sinks_into_id_mask(sink);
+    detail::ControlEvent event;
+    event.sink = detail::SinkEventData{ .sink_id_mask = mask };
+    detail::push_control_event(detail::ControlEventType::UnregisterSink,
                                event);
 }
 
-// Will enable colored output for sinks that support it
-inline void enable_colors()
+// Sets the pattern for all sinks
+template <detail::StaticString PatternStr, size_t MaxFields = 16,
+          size_t MaxFmtStrLen = 1000>
+auto set_pattern()
 {
-    detail::ControlEvent event;
-    event.colors_enabled = detail::ColorEnabledEvent{ .enabled = true };
-    detail::push_control_event(detail::ControlEventType::ColorsEnable, event);
+    detail::SinkStore::get_or_create_instance().set_pattern_for_all_sinks(
+        std::make_unique<
+            detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>());
 }
 
-// Disables colored output for all sinks
-inline void disable_colors()
-{
-    detail::ControlEvent event;
-    event.colors_enabled = detail::ColorEnabledEvent{ .enabled = false };
-    detail::push_control_event(detail::ControlEventType::ColorsEnable, event);
-}
-
+// Sets colors for all sinks
 inline void set_colors(const ColorConfig& colors)
 {
-    detail::ControlEvent event;
-    event.colors = detail::ColorsEvent{ new ColorConfig{ colors } };
-    detail::push_control_event(detail::ControlEventType::Colors, event);
+    detail::SinkStore::get_or_create_instance().set_colors_for_all_sinks(
+        colors);
+}
+
+// Enables color for all sinks
+inline void enable_colors()
+{
+    detail::SinkStore::get_or_create_instance().enable_colors_for_all_sinks();
+}
+
+// Disables color for all sinks
+inline void disable_colors()
+{
+    detail::SinkStore::get_or_create_instance().disable_colors_for_all_sinks();
 }
 
 // Sets the default queue size for threads created in the future.
 // Can still be overridden by allocate()
-// Will NOT reallocate/touch existing thread queues.
+// Will NOT reallocate/touch existing thread queues, only the default is
+// affected
 inline void set_default_queue_size(const size_t queue_size)
 {
-    detail::globals::default_queue_size = queue_size;
+    detail::globals::default_queue_size.store(queue_size);
 }
 
 // Initializes the backend and initializes and allocates memory for the
@@ -84,16 +127,18 @@ inline void set_default_queue_size(const size_t queue_size)
 inline void init_thread(const size_t queue_size
                         = detail::globals::default_queue_size)
 {
-    detail::get_or_init_thread_context(queue_size);
+    detail::init_thread_context(queue_size);
 }
 
 inline void set_thread_name(std::string_view name)
 {
-    detail::ThreadContext* context = detail::get_or_init_thread_context();
-    if (context != nullptr)
-    {
-        context->set_name(name);
-    }
+    // Since push_control_event blocks and the backend copies the name, the
+    // lifetime of the passed string_view does not matter
+    detail::ControlEvent event;
+    event.set_thread_name
+        = detail::SetThreadNameData{ .name = name.data(),
+                                     .name_size = name.size() };
+    detail::push_control_event(detail::ControlEventType::SetThreadName, event);
 }
 
 inline void set_level(const LogLevel level)
@@ -107,18 +152,24 @@ inline void set_level(const LogLevel level)
 inline bool pin_backend_thread(const int cpu_id)
 {
     detail::ControlEvent event;
-    event.cpu_affinity = detail::CPUAffinityEvent{ cpu_id };
+    event.cpu_affinity = detail::CPUAffinityEventData{ cpu_id };
     return detail::push_control_event(detail::ControlEventType::CPUAffinity,
-                                      event);
+                                      event)
+           == detail::ControlEventResult::Succeeded;
 }
 
 inline void
 set_backend_sleep_duration(const std::chrono::system_clock::duration duration)
 {
     detail::ControlEvent event;
-    event.sleep_duration = detail::BackendSleepDurationEvent{ duration };
+    event.sleep_duration = detail::BackendSleepDurationEventData{ duration };
     detail::push_control_event(detail::ControlEventType::BackendSleepDuration,
                                event);
+}
+
+inline void set_diagnostic_handler(DiagnosticHandler handler)
+{
+    detail::diagnostics::diagnostic_handler.store(handler);
 }
 
 } // end namespace papper
@@ -252,27 +303,5 @@ set_backend_sleep_duration(const std::chrono::system_clock::duration duration)
 #define ERROR_B(fmt_str, ...) \
     PAPPER_ERROR_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
 #endif
-
-#define PAPPER_SET_PATTERN(pattern_str)                                        \
-{                                                                              \
-    const papper::detail::PatternFormatterBase* fmt                            \
-        = new papper::detail::PatternFormatter<pattern_str>;                   \
-    papper::detail::ControlEvent event;                                        \
-    event.pattern = papper::detail::PatternEvent{ fmt };                       \
-    papper::detail::push_control_event(                                        \
-        papper::detail::ControlEventType::Pattern, event);                     \
-}
-
-// Use this version if you need more fields, or if the expanded internal format
-// string length reaches its max
-#define PAPPER_SET_LONG_PATTERN(pattern_str, max_fields, max_expanded_fmt_str_len) \
-{                                                                                  \
-    papper::detail::PatternFormatterBase* fmt = new papper::detail::               \
-        PatternFormatter<pattern_str, max_fields, max_expanded_fmt_str_len>;       \
-    papper::detail::ControlEvent event;                                            \
-    event.pattern = papper::detail::PatternEvent{ fmt };                           \
-    papper::detail::push_control_event(                                            \
-        papper::detail::ControlEventType::Pattern, event);                         \
-}
 
 // clang-format on

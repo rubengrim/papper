@@ -5,13 +5,20 @@
 namespace papper::detail
 {
 
-// Data with a static lifetime can be wrapped by a StaticDataRef to allow it to
-// be encoded into the queue
+// Data with a static lifetime can be wrapped by StaticDataRef to be encoded
+// into the queue by just copying a pointer to the data, instead of encoding
+// the actual data
 template <typename T>
 class StaticDataRef
 {
   public:
+    StaticDataRef() : data_ptr{ nullptr } {};
+
     explicit StaticDataRef(T* data) : data_ptr{ data } {}
+
+    explicit StaticDataRef(const std::string& str) : data_ptr{ str.c_str() } {}
+
+    explicit StaticDataRef(std::string_view str) : data_ptr{ str.data() } {}
 
     T* get() const
     {
@@ -21,6 +28,9 @@ class StaticDataRef
   private:
     T* data_ptr;
 };
+
+StaticDataRef(const std::string& str) -> StaticDataRef<const char>;
+StaticDataRef(std::string_view str) -> StaticDataRef<const char>;
 
 template <typename T>
 struct Codec<StaticDataRef<T>>

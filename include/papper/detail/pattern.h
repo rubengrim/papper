@@ -368,6 +368,10 @@ expand_field(const PatternField field, std::string_view spec_name,
         {
             PUSH_AND_RETURN_ON_ERROR("{}.{:09}");
         }
+        else // TimeHMS and TimeNS
+        {
+            PUSH_AND_RETURN_ON_ERROR("{}");
+        }
     }
     else if (field.type == PatternFieldType::Color)
     {
@@ -792,19 +796,22 @@ constexpr decltype(auto) get_field(const MessageData& data,
         static_assert(sizeof(int) == 0, "field is invalid");
 }
 
-// Need this for type erasure when switching out patterns
+// PatternFormatter is a template so we need a base class and then store
+// patterns as pointers to the base class
 class PatternFormatterBase
 {
   public:
     virtual ~PatternFormatterBase() = default;
+
     // Appends the formatted message to out
     virtual void format(const MessageData& data, const ColorConfig& colors,
                         bool use_colors, Buffer& out) const = 0;
+
+    virtual std::unique_ptr<PatternFormatterBase> clone() const = 0;
 };
 
 template <StaticString PatternStr, size_t MaxFields = 16,
-          size_t MaxFmtStrLen = 1000> // 16 and 1000 should be enough
-                                      // in basically all cases
+          size_t MaxFmtStrLen = 1000>
 class PatternFormatter : public PatternFormatterBase
 {
   public:
@@ -825,7 +832,14 @@ class PatternFormatter : public PatternFormatterBase
                 std::make_index_sequence<_pattern_wo_colors.field_count>{});
     }
 
+    std::unique_ptr<PatternFormatterBase> clone() const override
+    {
+        return std::make_unique<
+            PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>(*this);
+    }
+
   private:
+    ColorConfig _colors;
     using PatternT = Pattern<MaxFmtStrLen, MaxFields>;
 
     // Parse the pattern twice, the second time dropping all color fields
@@ -857,7 +871,7 @@ class PatternFormatter : public PatternFormatterBase
                   "pattern expands into a format string that exceeds the max; "
                   "use PAPPER_SET_LONG_PATTERN()");
 
-    // Equivalent to FMT_COMPILE
+    // Serves the same purpose as FMT_COMPILE
     template <bool UseColors>
     struct CompiledFmtStr : fmt::compiled_string
     {
@@ -891,37 +905,38 @@ class PatternFormatter : public PatternFormatterBase
 };
 
 // Handles switching of formatter and colors
-class PatternFormatterHandler
-{
-  public:
-    PatternFormatterHandler()
-    {
-        // Set default pattern and colors
-        _formatter = std::make_unique<PatternFormatter<
-            "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-            "{color:underline}{file}:{line}{color:reset} "
-            "{color:level}{message}{color:reset}">>();
-        _colors = std::make_unique<ColorConfig>();
-    }
+// class PatternFormatterHandler
+// {
+//   public:
+//     PatternFormatterHandler()
+//     {
+//         // Set default pattern and colors
+//         _formatter = std::make_unique<PatternFormatter<
+//             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
+//             "{color:underline}{file}:{line}{color:reset} "
+//             "{color:level}{message}{color:reset}">>();
+//         _colors = std::make_unique<ColorConfig>();
+//     }
+//
+//     void format(const MessageData& data, bool use_colors, Buffer& out) const
+//     {
+//         _formatter->format(data, *_colors, use_colors, out);
+//     }
+//
+//     void set_new_pattern_formatter(
+//         std::unique_ptr<PatternFormatterBase> formatter)
+//     {
+//         _formatter = std::move(formatter);
+//     }
+//
+//     void set_new_colors(std::unique_ptr<const ColorConfig> colors)
+//     {
+//         _colors = std::move(colors);
+//     }
+//
+//   private:
+//     std::unique_ptr<PatternFormatterBase> _formatter;
+//     std::unique_ptr<const ColorConfig> _colors;
+// };
 
-    void format(const MessageData& data, bool use_colors, Buffer& out) const
-    {
-        _formatter->format(data, *_colors, use_colors, out);
-    }
-
-    void set_new_pattern_formatter(
-        std::unique_ptr<const PatternFormatterBase> formatter)
-    {
-        _formatter = std::move(formatter);
-    }
-
-    void set_new_colors(std::unique_ptr<const ColorConfig> colors)
-    {
-        _colors = std::move(colors);
-    }
-
-  private:
-    std::unique_ptr<const PatternFormatterBase> _formatter;
-    std::unique_ptr<const ColorConfig> _colors;
-};
 }

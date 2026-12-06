@@ -1,7 +1,6 @@
 - Crash handling
-- Figure out codecs etc
-- quill::utility::StringRef
 - (Set custom level name)
-- Add support for custom sinks
+- Aliasing penalties in Codec? (check quill Codec.h)
+- Move min level to new sink system
 
 (sudo cpupower frequency-set -g performance)

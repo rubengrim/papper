@@ -238,6 +238,27 @@ TEST_CASE("logging: string arguments are copied at the call site")
     CHECK(capture.lines() == std::vector<std::string>{ "original" });
 }
 
+TEST_CASE("logging: std::string, std::string_view and char array arguments")
+{
+    PAPPER_SET_PATTERN("{message}");
+    LogCapture capture;
+
+    {
+        std::string str = "a string";
+        const std::string_view view = std::string_view{ "a view!" }.substr(0, 6);
+        char arr[16] = "an array";
+        PAPPER_INFO("[{}] [{}] [{}] [{}]", str, view, arr, "a literal");
+        // Arguments are copied at the call site
+        str = "modified";
+        arr[0] = 'X';
+    }
+    capture.sync();
+
+    CHECK(capture.lines()
+          == std::vector<std::string>{
+              "[a string] [a view] [an array] [a literal]" });
+}
+
 TEST_CASE("logging: events below the minimum level are dropped")
 {
     set_simple_pattern();

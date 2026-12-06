@@ -6,15 +6,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
+#include <exception>
 #include <memory>
 #include <source_location>
-#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <sys/types.h>
 #include <thread>
 #include <type_traits>
-#include <unordered_map>
-#include <utility>
 
 #include <fmt/compile.h>
 #include <fmt/format.h>
@@ -23,11 +22,12 @@
 #include "control_events.h"
 #include "globals.h"
 #include "level.h"
+#include "papper/detail/diagnostics.h"
+#include "papper/detail/sink_store.h"
 #include "pattern.h"
-#include "platform.h"
 #include "queue.h"
-#include "sink.h"
-#include "static_data_ref.h"
+#include "sink_base.h"
+#include "static_ref.h"
 #include "time.h"
 
 #if defined(PAPPER_LINUX)
@@ -51,7 +51,6 @@ struct CallSiteStaticData
 struct LogEventHeader
 {
     const CallSiteStaticData* static_data;
-    const char* thread_name;
     uint64_t timestamp;
     size_t payload_size;
 };
@@ -59,8 +58,8 @@ struct LogEventHeader
 // Check that the header isn't padded, since it's encoded field by field into
 // the buffer, but decoded as a whole
 static_assert(sizeof(LogEventHeader)
-              == sizeof(CallSiteStaticData*) + sizeof(const char*)
-                     + sizeof(uint64_t) + sizeof(size_t));
+              == sizeof(CallSiteStaticData*) + sizeof(uint64_t)
+                     + sizeof(size_t));
 
 template <>
 struct Codec<LogEventHeader>
@@ -87,6 +86,31 @@ struct Codec<LogEventHeader>
         buffer += sizeof(LogEventHeader);
     }
 };
+
+// Encoded size of a control event in the thread queue
+inline constexpr size_t control_event_encoded_size
+    = sizeof(LogEventHeader) + sizeof(ControlEventType) + sizeof(ControlEvent)
+      + sizeof(std::atomic<ThreadControlEventStatus>*);
+
+// Called when initializing the thread queues
+// A queue must at the very least be able to hold a single control
+// event
+inline size_t clamp_queue_capacity(const size_t capacity)
+{
+    if (capacity < control_event_encoded_size)
+    {
+        diagnostics::report(
+            DiagnosticLevel::Warning,
+            "Attempted to set thread queue capacity to %zu bytes which is "
+            "too small. The capacity was clamped to %zu bytes which is "
+            "papper's minimum.",
+            capacity,
+            control_event_encoded_size);
+        return control_event_encoded_size;
+    }
+
+    return capacity;
+}
 
 template <typename T>
 using decoded_t = typename Codec<T>::DecodedT;
@@ -154,13 +178,12 @@ class ThreadContext
 {
   public:
     ThreadContext(const size_t queue_size)
-        : _is_alive{ true }, _q{ queue_size },
+        : _is_alive{ true }, _q{ clamp_queue_capacity(queue_size) },
           _copy_buffer{ _q.get_physical_capacity() }
     {
-
         static std::atomic<size_t> thread_counter = 0;
         _id = ++thread_counter;
-        _names.emplace_back("thread_" + std::to_string(_id));
+        _name = "thread_" + std::to_string(_id);
     }
 
     Queue& get_queue()
@@ -178,14 +201,14 @@ class ThreadContext
         return _id;
     }
 
-    const char* get_name() const
+    std::string_view get_name() const
     {
-        return _names.back().c_str();
+        return _name;
     }
 
     void set_name(std::string_view name)
     {
-        _names.emplace_back(name);
+        _name = name;
     }
 
     bool thread_is_alive() const
@@ -205,9 +228,7 @@ class ThreadContext
 
   private:
     size_t _id;
-    // Store history of thread names in case the name is changed while a log
-    // event is still in the queue with a pointer to the old name
-    std::deque<std::string> _names;
+    std::string _name;
     std::atomic<bool> _is_alive;
     std::atomic<ThreadControlEventStatus> _ctrl_event_status
         = ThreadControlEventStatus::NotQueued;
@@ -277,7 +298,11 @@ class Backend
             }
 
             drain_pre_shutdown_events();
-            _sink.flush();
+
+            for (auto& sink : _active_sinks)
+            {
+                sink->flush();
+            }
 
             set_backend_state(State::Shutdown);
         }
@@ -320,6 +345,9 @@ class Backend
                    pthread_self(), sizeof(cpu_set_t), &cpuset)
                == 0;
 #else
+        diagnostics::report(DiagnosticLevel::Warning,
+                            "Failed to set CPU affinity for backend thread "
+                            "because the CPU does not support it");
         (void)cpu_id;
         return false;
 #endif
@@ -378,7 +406,37 @@ class Backend
         delete node;
     }
 
-    void read_and_process_control_event(const std::byte* buffer)
+    void try_run_callback_event(const CallbackEventData& event) noexcept
+    {
+        if (event.cb == nullptr)
+        {
+            diagnostics::report(DiagnosticLevel::Error,
+                                "Control event callback function was nullptr");
+            return;
+        }
+
+        try
+        {
+            event.cb(event.arg1, event.arg2, event.arg3);
+        }
+        catch (const std::exception& e)
+        {
+            diagnostics::report(DiagnosticLevel::Error,
+                                "An exception was caught during a control "
+                                "event callback function run: %s",
+                                e.what());
+        }
+        catch (...)
+        {
+            diagnostics::report(
+                DiagnosticLevel::Error,
+                "An unknown exception was caught during a control "
+                "event callback function run");
+        }
+    }
+
+    void read_and_process_control_event(const std::byte* buffer,
+                                        ThreadContext* context)
     {
         ControlEventType type;
         Codec<ControlEventType>::decode(buffer, type);
@@ -390,34 +448,40 @@ class Backend
         Codec<StaticDataRef<std::atomic<ThreadControlEventStatus>>>::decode(
             buffer, ctrl_event_status);
 
+        // Claim the event. If the pushing thread already abandoned it (during
+        // shutdown), it has reclaimed ownership of the payload, so the event
+        // must be skipped without touching the payload or the status
+        ThreadControlEventStatus expected = ThreadControlEventStatus::InQueue;
+        if (!ctrl_event_status->compare_exchange_strong(
+                expected,
+                ThreadControlEventStatus::Processing,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire))
+        {
+            return;
+        }
+
         bool succeeded = true;
         switch (type)
         {
-        case ControlEventType::Sink: {
-            const SinkEvent sink_switch = event.sink;
-            _sink.set_new_sink(sink_switch.file);
+        case ControlEventType::SetSinks: {
+            _active_sinks_mask = event.sink.sink_id_mask;
+            rebuild_active_sink_list();
             break;
         }
-        case ControlEventType::FlushBehaviour: {
-            const FlushBehaviourEvent flush = event.flush_behaviour;
-            _sink.set_flush_behaviour(
-                flush.mode, flush.buffer_size, flush.max_flush_interval_ms);
+        case ControlEventType::RegisterSink: {
+            _active_sinks_mask |= event.sink.sink_id_mask;
+            rebuild_active_sink_list();
             break;
         }
-        case ControlEventType::Pattern: {
-            std::unique_ptr<const PatternFormatterBase> formatter{
-                event.pattern.formatter
-            };
-            _sink.set_new_pattern_formatter(std::move(formatter));
+        case ControlEventType::UnregisterSink: {
+            _active_sinks_mask &= ~event.sink.sink_id_mask;
+            rebuild_active_sink_list();
             break;
         }
-        case ControlEventType::Colors: {
-            std::unique_ptr<const ColorConfig> colors{ event.colors.colors };
-            _sink.set_new_colors(std::move(colors));
-            break;
-        }
-        case ControlEventType::ColorsEnable: {
-            _sink.set_colors_enabled(event.colors_enabled.enabled);
+        case ControlEventType::SetThreadName: {
+            context->set_name(std::string_view{
+                event.set_thread_name.name, event.set_thread_name.name_size });
             break;
         }
         case ControlEventType::CPUAffinity: {
@@ -428,23 +492,30 @@ class Backend
             set_sleep_duration(event.sleep_duration.duration);
             break;
         }
+        case ControlEventType::Callback: {
+            try_run_callback_event(event.callback_event);
+            break;
+        }
         }
 
         if (succeeded)
         {
-            ctrl_event_status->store(ThreadControlEventStatus::Succeeded,
-                                     std::memory_order_release);
+            ctrl_event_status->store(
+                ThreadControlEventStatus::FinishedSuccessfully,
+                std::memory_order_release);
         }
         else
         {
-            ctrl_event_status->store(ThreadControlEventStatus::Failed,
-                                     std::memory_order_release);
+            ctrl_event_status->store(
+                ThreadControlEventStatus::FinishedUnsuccessfully,
+                std::memory_order_release);
         }
     }
 
     // Reads and processes one single event from a buffer.
     // Returns the number of bytes that were read
-    size_t read_and_process_single_event(const std::byte* buffer)
+    size_t read_and_process_single_event(const std::byte* buffer,
+                                         ThreadContext* context)
     {
         LogEventHeader header;
         Codec<LogEventHeader>::decode(buffer, header);
@@ -452,9 +523,8 @@ class Backend
         // nullptr means the event is a control event
         if (header.static_data == nullptr) [[unlikely]]
         {
-            read_and_process_control_event(buffer);
-            return sizeof(LogEventHeader) + sizeof(ControlEventType)
-                   + sizeof(ControlEvent) + sizeof(std::atomic<bool>*);
+            read_and_process_control_event(buffer, context);
+            return control_event_encoded_size;
         }
 
         const size_t total_event_size
@@ -472,7 +542,7 @@ class Backend
 
         MessageData message_data = {
             .level = header.static_data->level,
-            .thread_name = header.thread_name,
+            .thread_name = context->get_name().data(),
             .timestamp
             = _clock.timestamp_to_local_system_time(header.timestamp),
             .filename = header.static_data->location.file_name(),
@@ -481,7 +551,12 @@ class Backend
             .message = std::string_view(_log_message_formatting_buffer.data(),
                                         _log_message_formatting_buffer.size()),
         };
-        _sink.format_and_buffer(message_data);
+
+        // Write the message to every sink
+        for (auto& sink : _active_sinks)
+        {
+            sink->write(message_data);
+        }
 
         return total_event_size;
     }
@@ -497,6 +572,7 @@ class Backend
             Queue& q = node->context->get_queue();
             QueueCopyBuffer& q_copy = node->context->get_queue_copy_buffer();
 
+            // Copy the contents of the queues into backend local queues
             Queue::MultipleEventReadReservation read
                 = q.reserve_read_many_continuous();
             if (read.buffer != nullptr)
@@ -539,7 +615,7 @@ class Backend
                 if (q_copy.read_pos < q_copy.bytes_contained)
                 {
                     const size_t event_size = read_and_process_single_event(
-                        &q_copy.buffer[q_copy.read_pos]);
+                        &q_copy.buffer[q_copy.read_pos], node->context);
                     q_copy.read_pos += event_size;
 
                     processed_events_this_iter = true;
@@ -620,7 +696,7 @@ class Backend
                 if (q_copy.read_pos < q_copy.bytes_contained)
                 {
                     const size_t event_size = read_and_process_single_event(
-                        &q_copy.buffer[q_copy.read_pos]);
+                        &q_copy.buffer[q_copy.read_pos], node->context);
                     q_copy.read_pos += event_size;
 
                     processed_events_this_iter = true;
@@ -634,19 +710,45 @@ class Backend
         } while (processed_events_this_iter);
     }
 
+    // Rebuilds the list of active SinkRefs from the mask of sink ids
+    void rebuild_active_sink_list()
+    {
+        _active_sinks.clear();
+        const SinkStore& sink_store = SinkStore::get_or_create_instance();
+
+        // Loop through all bits of the mask and if a bit is 1 that sink is
+        // active and should be stored
+        for (int id = 0; id < 64; id++)
+        {
+            bool is_active = (_active_sinks_mask >> id) & 1u;
+            if (is_active)
+            {
+                _active_sinks.push_back(sink_store.get_sink_by_id(id));
+            }
+        }
+    }
+
     Backend()
     {
         if (!_clock.init())
         {
-            throw std::runtime_error(
-                "CPU does not have an invariant TSC. "
-                "A fallback is not implemented, so papper "
-                "can't run on this machine yet.");
+            diagnostics::report(
+                DiagnosticLevel::Error,
+                "CPU does not have an invariant time stamp counter, so papper "
+                "can not run. The backend worker thread will not be started.");
+            return;
         }
 
         set_backend_state(State::Running);
 
         _backend_thread = std::thread([this]() {
+            // Create and set the default sink
+            SinkRef default_sink
+                = SinkStore::get_or_create_instance()
+                      .get_or_create_sink<ConsoleSink>("papper_default_sink");
+            _active_sinks_mask = pack_sinks_into_id_mask(default_sink);
+            rebuild_active_sink_list();
+
             const double resync_utc_offset_interval_ns = 1e6 * 1000.0;
             const double resync_to_system_clock_interval_ns = 1e6 * 100.0;
 
@@ -689,7 +791,9 @@ class Backend
   private:
     std::atomic<State> _state = State::NotStarted;
     std::atomic<ThreadContextNode*> _head = nullptr;
-    SinkHandler _sink;
+    // A 1 at bit i of the mask means that sink with id i is active
+    uint64_t _active_sinks_mask;
+    std::vector<SinkRef> _active_sinks;
     Clock _clock;
     fmt::memory_buffer _log_message_formatting_buffer;
     std::atomic<LogLevel> _min_log_level = LogLevel::Trace;
@@ -742,29 +846,28 @@ class ThreadContextHandler
     inline static thread_local constinit ThreadContext* _context = nullptr;
 };
 
-inline ThreadContext* get_or_init_thread_context(const size_t queue_size
-                                                 = globals::default_queue_size)
+inline void init_thread_context(const size_t queue_size
+                                = globals::default_queue_size)
 {
     ThreadContext* context = ThreadContextHandler::get_context();
     if (context == nullptr)
     {
-        context = ThreadContextHandler::create_context(queue_size);
+        ThreadContextHandler::create_context(queue_size);
     }
-    else if (reinterpret_cast<std::uintptr_t>(context)
-             == ThreadContextHandler::_dead_context_marker) [[unlikely]]
+    else
     {
-        return nullptr;
+        diagnostics::report(DiagnosticLevel::Warning,
+                            "Attempted to initialize thread context after it "
+                            "has already been initialized.");
     }
-
-    return context;
 }
 
-// Pushes a control event for switching sink, pattern or color config to the
-// thread queue
-// Returns whether or not processing of the event succeeded on the backend
-// A false return value can also mean that the event could not be sent
-inline bool push_control_event(const ControlEventType type,
-                               const ControlEvent& event)
+// Pushes a control event to the queue and blocks until the backend has handled
+// it
+// See control_events.h for event state handling and who is responsible for
+// freeing any dynamic memory sent in an event
+inline ControlEventResult push_control_event(const ControlEventType type,
+                                             const ControlEvent& event)
 {
     // Get the thread context, create it if it hasn't been initialized, and
     // drop the message if it's been marked dead
@@ -776,14 +879,12 @@ inline bool push_control_event(const ControlEventType type,
     else if (reinterpret_cast<std::uintptr_t>(context)
              == ThreadContextHandler::_dead_context_marker) [[unlikely]]
     {
-        return false;
+        return ControlEventResult::NotProcessed;
     }
 
     Queue& q = context->get_queue();
 
-    const size_t write_size = sizeof(LogEventHeader) + sizeof(ControlEventType)
-                              + sizeof(ControlEvent)
-                              + sizeof(std::atomic<ThreadControlEventStatus>*);
+    const size_t write_size = control_event_encoded_size;
 
     std::byte* buffer = nullptr;
     Queue::SingleEventWriteReservation write
@@ -791,6 +892,20 @@ inline bool push_control_event(const ControlEventType type,
     // Block if the queue is full and retry until we have our write block
     while (buffer == nullptr)
     {
+        if (write_size > q.get_capacity())
+        {
+            diagnostics::report(
+                DiagnosticLevel::Warning,
+                "Dropped a control event of type "
+                "ControlEventType::%s because it's encoded size "
+                "(%zu bytes) is larger than the thread queue "
+                "capacity (%zu bytes), so it would block forever.",
+                control_event_type_to_string(type),
+                write_size,
+                q.get_capacity());
+            return ControlEventResult::NotProcessed;
+        }
+
         write = q.reserve_write(write_size);
         buffer = write.buffer;
 
@@ -798,12 +913,11 @@ inline bool push_control_event(const ControlEventType type,
         if (Backend::get_or_create_instance().is_shutdown_or_shutting_down())
             [[unlikely]]
         {
-            return false;
+            return ControlEventResult::NotProcessed;
         }
     }
 
     // Static data being nullptr signals that this is not a log event
-    Codec<void*>::encode(buffer, nullptr, sizeof(void*));
     Codec<void*>::encode(buffer, nullptr, sizeof(void*));
     Codec<uint64_t>::encode(buffer, 0, sizeof(uint64_t));
     Codec<size_t>::encode(buffer, 0, sizeof(size_t));
@@ -821,18 +935,44 @@ inline bool push_control_event(const ControlEventType type,
     q.commit_write(write.new_write_pos);
 
     // Block until the backend has processed the event
-    while (status->load(std::memory_order_acquire)
-           == ThreadControlEventStatus::InQueue)
+    ThreadControlEventStatus current;
+    while (true)
     {
+        current = status->load(std::memory_order_acquire);
+        if (current == ThreadControlEventStatus::FinishedSuccessfully
+            || current == ThreadControlEventStatus::FinishedUnsuccessfully)
+        {
+            break;
+        }
+
+        // If the backend shuts down while we wait for the event to be
+        // processed, attempt to set the state to Abandoned via a CAS,
+        // and if that succeeds the backend will not process the event. If the
+        // CAS fails the backend has already entered the shutdown drain loop,
+        // so the event will be processed
+        if (current == ThreadControlEventStatus::InQueue
+            && Backend::get_or_create_instance()
+                   .is_shutdown_or_shutting_down()) [[unlikely]]
+        {
+            ThreadControlEventStatus expected
+                = ThreadControlEventStatus::InQueue;
+            if (status->compare_exchange_strong(
+                    expected,
+                    ThreadControlEventStatus::Abandoned,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire))
+            {
+                return ControlEventResult::NotProcessed;
+            }
+        }
     }
 
-    const bool succeeded = status->load(std::memory_order_acquire)
-                           == ThreadControlEventStatus::Succeeded;
     status->store(ThreadControlEventStatus::NotQueued,
                   std::memory_order_release);
 
-    // Return whether or not processing of the control event succeeded
-    return succeeded;
+    return current == ThreadControlEventStatus::FinishedSuccessfully
+               ? ControlEventResult::Succeeded
+               : ControlEventResult::Failed;
 };
 
 template <bool Block, typename... Args>
@@ -853,7 +993,6 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     }
 
     Queue& q = context->get_queue();
-    const char* thread_name = context->get_name();
 
     // To get rid of warnings, clamp size_store to length 1 when there are no
     // arguments
@@ -893,6 +1032,18 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
         // Block until there is space in queue
         while (buffer == nullptr)
         {
+            if (header_plus_args_size > q.get_capacity())
+            {
+                diagnostics::report(
+                    DiagnosticLevel::Warning,
+                    "Dropped a blocking message because its encoded "
+                    "size (%zu bytes) is larger than the thread queue "
+                    "capacity (%zu bytes), so it would block forever.",
+                    header_plus_args_size,
+                    q.get_capacity());
+                return;
+            }
+
             write = q.reserve_write(header_plus_args_size);
             buffer = write.buffer;
 
@@ -907,16 +1058,16 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     else
     {
         if (buffer == nullptr)
+        {
+            // TODO: Add diagnostic message here? Must have some kind of logic
+            // for maximum output frequency in that case so we don't output
+            // 1000 diagnostic messages for dropped events
             return; // Not enough queue space, drop the event
+        }
     }
 
     Codec<StaticDataRef<const CallSiteStaticData>>::encode(
         buffer, StaticDataRef(static_event_data), sizeof(CallSiteStaticData*));
-    // Since thread_name is a char* with static lifetime it can be encoded
-    // through a StaticDataRef to just copy the pointer and bypass strlen and
-    // having to memcpy the whole string
-    Codec<StaticDataRef<const char>>::encode(
-        buffer, StaticDataRef(thread_name), sizeof(char*));
     Codec<uint64_t>::encode(buffer, timestamp, sizeof(uint64_t));
     Codec<size_t>::encode(buffer, total_args_size, sizeof(size_t));
 

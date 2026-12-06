@@ -1,31 +1,25 @@
-#include <atomic>
-#include <chrono>
 #include <cstdlib>
 #include <fcntl.h>
-#include <random>
-#include <ratio>
-#include <thread>
 #include <unistd.h>
-#include <vector>
 
-#define PAPPER_MIN_LEVEL PAPPER_LEVEL_TRACE
-#include "papper/detail/static_data_ref.h"
 #include "papper/papper.h"
+
+using namespace papper::detail;
 
 int main()
 {
-    const char* world = "world";
-    PAPPER_TRACE("Hello {}", papper::detail::StaticDataRef<const char>(world));
+    papper::set_thread_name("tråååd");
+    papper::set_pattern<"PATTERN1 {thread}">();
 
-    // std::random_device rd;
-    // std::mt19937 gen(rd());
-    // std::uniform_int_distribution<> distr(100, 2000);
-    //
-    // int i = 1;
-    // while (true)
-    // {
-    //     TRACE("test message nr. {}", i++);
-    //     int ms_wait = distr(gen);
-    //     std::this_thread::sleep_for(std::chrono::milliseconds(ms_wait));
-    // }
+    papper::SinkRef sink1 = papper::get_or_create_sink<ConsoleSink>("sink1");
+    papper::SinkRef sink2 = papper::get_or_create_sink<ConsoleSink>("sink2");
+
+    papper::set_sinks(sink1);
+    // sink2->set_pattern<"{color:red}PATTERN2 {message}{color:reset}">();
+
+    PAPPER_DEBUG("hello");
+    PAPPER_DEBUG("no color");
+
+    PAPPER_DEBUG("hello");
+    PAPPER_DEBUG("no color");
 }

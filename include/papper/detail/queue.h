@@ -77,9 +77,8 @@ class Queue
 {
   public:
     Queue(const size_t capacity)
-        // Use the closest power of two larger or equal to capacity for more
+        // Use the closest power of two larger or equal to capacity for
         // efficient index wrapping
-        // TODO: Validate capacity somehow
         : _capacity{ std::bit_ceil(capacity) },
           _physical_capacity{ 2 * _capacity }, _wrap_mask{ _capacity - 1 }
 
