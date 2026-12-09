@@ -1,31 +1,25 @@
 #pragma once
 
 #include <concepts>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <string_view>
 
+#include "color.h"
 #include "diagnostics.h"
-#include "papper/detail/color.h"
-#include "papper/detail/level.h"
-#include "papper/detail/pattern.h"
-#include "sink_base.h"
+#include "level.h"
+#include "pattern.h"
+#include "sink.h"
 
 #define PAPPER_MAX_NUM_SINKS 64
-
-namespace papper
-{
-
-using SinkRef = std::shared_ptr<detail::SinkBase>;
-
-}
 
 namespace papper::detail
 {
 
-template <typename... Sinks>
-    requires(std::is_same_v<Sinks, SinkRef> && ...)
-inline uint64_t pack_sinks_into_id_mask(Sinks... sinks)
+template <typename... SinkTs>
+    requires(std::derived_from<SinkTs, detail::Sink> && ...)
+inline uint64_t pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
 {
     uint64_t mask = 0;
     ((mask |= 1u << sinks->get_id()), ...);
@@ -48,40 +42,67 @@ class SinkStore
 
     // Can be called by any thread
     template <typename SinkT, typename... ConstructionArgs>
-        requires std::derived_from<SinkT, SinkBase>
-    SinkRef get_or_create_sink(std::string_view name, ConstructionArgs... args)
+        requires std::derived_from<SinkT, Sink>
+    std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
+                                              ConstructionArgs... args)
     {
         std::lock_guard<std::mutex> guard{ _modify_lock };
 
         const uint32_t n_sinks = _n_sinks.load();
-        std::shared_ptr<SinkBase> sink = try_get_sink_by_name(name, n_sinks);
-        if (sink != nullptr)
+        std::shared_ptr<Sink> sink = try_get_sink_by_name(name, n_sinks);
+        if (sink.get() != nullptr)
         {
-            // TODO: This returned sink might be of a different type than what
-            // was asked for
-            return sink;
+            auto& ref = *sink.get(); // Moved outside if to silence warning
+            if (typeid(ref) != typeid(SinkT))
+            {
+                diagnostics::report(
+                    DiagnosticLevel::Warning,
+                    "Tried to create a sink with name '%.*s' and typeid %s, "
+                    "but a sink with the same name but typeid %s already "
+                    "exists. A new sink will not be created (returning "
+                    "nullptr).",
+                    (int)name.size(),
+                    name.data(),
+                    typeid(SinkT).name(),
+                    typeid(ref).name());
+                return nullptr;
+            }
+
+            return std::static_pointer_cast<SinkT>(sink);
         }
 
         if (n_sinks + 1 > PAPPER_MAX_NUM_SINKS)
         {
             diagnostics::report(
                 DiagnosticLevel::Warning,
-                fmt::format("Failed to create sink '{}' because the maximum "
-                            "number of sinks (= {}) has been reached. Set "
-                            "PAPPER_MAX_NUM_SINKS to a higher value.",
-                            name,
-                            PAPPER_MAX_NUM_SINKS)
-                    .c_str());
+                "Failed to create sink '%.*s' because the maximum "
+                "number of sinks (= %d) has been reached.",
+                (int)name.size(),
+                name.data(),
+                PAPPER_MAX_NUM_SINKS);
             return nullptr;
         }
 
         // Construct the sink
-        SinkRef new_sink = std::make_shared<SinkT>(args...);
+        std::shared_ptr<SinkT> new_sink = std::make_shared<SinkT>(args...);
         const uint32_t new_sink_id = n_sinks;
-        new_sink->init(new_sink_id,
-                       _pattern_default->clone(),
-                       _colors_default,
-                       _colors_enabled_default);
+        new_sink->init_common_sink_members(new_sink_id,
+                                           _min_level_default,
+                                           _pattern_default->clone(),
+                                           _colors_default,
+                                           _colors_enabled_default);
+
+        std::string reason = "";
+        if (!new_sink->is_valid(reason))
+        {
+            diagnostics::report(DiagnosticLevel::Error,
+                                "Failed to create sink '%.*s' because it "
+                                "reported an invalid state: %s",
+                                (int)name.size(),
+                                name.data(),
+                                reason.c_str());
+            return nullptr;
+        }
 
         _sinks[n_sinks] = new_sink;
         _sink_names[n_sinks] = std::string{ name };
@@ -91,7 +112,7 @@ class SinkStore
         return new_sink;
     }
 
-    SinkRef get_sink_by_id(const uint32_t id) const
+    std::shared_ptr<Sink> get_sink_by_id(const uint32_t id) const
     {
         const uint32_t n_sinks = _n_sinks.load();
         if (id >= n_sinks)
@@ -108,7 +129,7 @@ class SinkStore
     {
         update_default_and_apply_to_all_sinks(
             [&] { _min_level_default = level; },
-            [&](SinkBase& sink) { sink.set_min_level(level); });
+            [&](Sink& sink) { sink.set_min_level(level); });
     }
 
     // Sets the pattern formatter for all sinks and also the default for sinks
@@ -118,9 +139,7 @@ class SinkStore
     {
         update_default_and_apply_to_all_sinks(
             [&] { _pattern_default = pattern_formatter->clone(); },
-            [&](SinkBase& sink) {
-                sink.set_pattern(pattern_formatter->clone());
-            });
+            [&](Sink& sink) { sink.set_pattern(pattern_formatter->clone()); });
     }
 
     // Sets the colors for all sinks and also the default for sinks created in
@@ -129,7 +148,7 @@ class SinkStore
     {
         update_default_and_apply_to_all_sinks(
             [&] { _colors_default = colors; },
-            [&](SinkBase& sink) { sink.set_colors(colors); });
+            [&](Sink& sink) { sink.set_colors(colors); });
     }
 
     // Enables colors for all sinks and also the default for sinks created in
@@ -138,7 +157,7 @@ class SinkStore
     {
         update_default_and_apply_to_all_sinks(
             [&] { _colors_enabled_default = true; },
-            [](SinkBase& sink) { sink.enable_colors(); });
+            [](Sink& sink) { sink.enable_colors(); });
     }
 
     // Disables colors for all sinks and also the default for sinks created in
@@ -147,7 +166,7 @@ class SinkStore
     {
         update_default_and_apply_to_all_sinks(
             [&] { _colors_enabled_default = false; },
-            [](SinkBase& sink) { sink.disable_colors(); });
+            [](Sink& sink) { sink.disable_colors(); });
     }
 
   private:
@@ -183,8 +202,8 @@ class SinkStore
         }
     }
 
-    SinkRef try_get_sink_by_name(std::string_view name,
-                                 const uint32_t n_sinks) const
+    std::shared_ptr<Sink> try_get_sink_by_name(std::string_view name,
+                                               const uint32_t n_sinks) const
     {
         for (uint32_t i = 0; i < n_sinks; i++)
         {
@@ -218,7 +237,7 @@ class SinkStore
     std::mutex _config_lock;
 
     std::string _sink_names[PAPPER_MAX_NUM_SINKS];
-    SinkRef _sinks[PAPPER_MAX_NUM_SINKS];
+    std::shared_ptr<Sink> _sinks[PAPPER_MAX_NUM_SINKS];
 
     LogLevel _min_level_default;
     std::unique_ptr<PatternFormatterBase> _pattern_default;

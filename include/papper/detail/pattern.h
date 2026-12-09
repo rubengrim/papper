@@ -22,8 +22,6 @@
 namespace papper::detail
 {
 
-using Buffer = fmt::basic_memory_buffer<char, 10000>;
-
 // https://blog.ganets.ky/StaticString/
 template <size_t N>
 struct StaticString
@@ -40,7 +38,7 @@ struct StaticString
 template <std::size_t N>
 StaticString(const char (&)[N]) -> StaticString<N - 1>;
 
-struct MessageData
+struct LogEventData
 {
     LogLevel level;
     const char* thread_name;
@@ -771,7 +769,7 @@ inline std::string_view get_level_color(const ColorConfig& colors,
 // adds a reference to the returned type, so pattern fields aren't
 // actually copied
 template <PatternField Field>
-constexpr decltype(auto) get_field(const MessageData& data,
+constexpr decltype(auto) get_field(const LogEventData& data,
                                    const ColorConfig& colors)
 {
     if constexpr (Field.type == PatternFieldType::Level)
@@ -803,9 +801,10 @@ class PatternFormatterBase
   public:
     virtual ~PatternFormatterBase() = default;
 
-    // Appends the formatted message to out
-    virtual void format(const MessageData& data, const ColorConfig& colors,
-                        bool use_colors, Buffer& out) const = 0;
+    virtual void format(const LogEventData& data, std::string& out,
+                        const ColorConfig& colors) const = 0;
+
+    virtual void format(const LogEventData& data, std::string& out) const = 0;
 
     virtual std::unique_ptr<PatternFormatterBase> clone() const = 0;
 };
@@ -815,21 +814,23 @@ template <StaticString PatternStr, size_t MaxFields = 16,
 class PatternFormatter : public PatternFormatterBase
 {
   public:
-    void format(const MessageData& data, const ColorConfig& colors,
-                bool use_colors, Buffer& out) const override
+    void format(const LogEventData& data, std::string& out,
+                const ColorConfig& colors) const override
     {
-        if (use_colors)
-            format_impl<true>(
-                data,
-                colors,
-                out,
-                std::make_index_sequence<_pattern_w_colors.field_count>{});
-        else
-            format_impl<false>(
-                data,
-                colors,
-                out,
-                std::make_index_sequence<_pattern_wo_colors.field_count>{});
+        format_impl<true>(
+            data,
+            out,
+            colors,
+            std::make_index_sequence<_pattern_w_colors.field_count>{});
+    }
+
+    void format(const LogEventData& data, std::string& out) const override
+    {
+        format_impl<false>(
+            data,
+            out,
+            ColorConfig{}, // Dummy color config
+            std::make_index_sequence<_pattern_w_colors.field_count>{});
     }
 
     std::unique_ptr<PatternFormatterBase> clone() const override
@@ -886,8 +887,9 @@ class PatternFormatter : public PatternFormatterBase
     };
 
     template <bool UseColors, std::size_t... I>
-    void format_impl(const MessageData& data, const ColorConfig& colors,
-                     Buffer& out, std::index_sequence<I...>) const
+    void format_impl(const LogEventData& data, std::string& out,
+                     const ColorConfig& colors,
+                     std::index_sequence<I...>) const
     {
         constexpr const PatternT& pattern
             = UseColors ? _pattern_w_colors : _pattern_wo_colors;
@@ -897,46 +899,12 @@ class PatternFormatter : public PatternFormatterBase
 
         std::apply(
             [&out](const auto&... x) {
-                fmt::format_to(
-                    fmt::appender(out), CompiledFmtStr<UseColors>{}, x...);
+                fmt::format_to(std::back_inserter(out),
+                               CompiledFmtStr<UseColors>{},
+                               x...);
             },
             args);
     }
 };
-
-// Handles switching of formatter and colors
-// class PatternFormatterHandler
-// {
-//   public:
-//     PatternFormatterHandler()
-//     {
-//         // Set default pattern and colors
-//         _formatter = std::make_unique<PatternFormatter<
-//             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-//             "{color:underline}{file}:{line}{color:reset} "
-//             "{color:level}{message}{color:reset}">>();
-//         _colors = std::make_unique<ColorConfig>();
-//     }
-//
-//     void format(const MessageData& data, bool use_colors, Buffer& out) const
-//     {
-//         _formatter->format(data, *_colors, use_colors, out);
-//     }
-//
-//     void set_new_pattern_formatter(
-//         std::unique_ptr<PatternFormatterBase> formatter)
-//     {
-//         _formatter = std::move(formatter);
-//     }
-//
-//     void set_new_colors(std::unique_ptr<const ColorConfig> colors)
-//     {
-//         _colors = std::move(colors);
-//     }
-//
-//   private:
-//     std::unique_ptr<PatternFormatterBase> _formatter;
-//     std::unique_ptr<const ColorConfig> _colors;
-// };
 
 }

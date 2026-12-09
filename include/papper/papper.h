@@ -2,45 +2,44 @@
 
 // IWYU pragma: always_keep
 
-#include <memory>
-#include <string_view>
-
 #include "detail/core.h"
-#include "detail/diagnostics.h"
-#include "papper/detail/control_events.h"
-#include "papper/detail/globals.h"
-#include "papper/detail/pattern.h"
-#include "papper/detail/sink_base.h"
-#include "papper/detail/sink_store.h"
+#include "detail/sink.h"
+#include "detail/sink_store.h"
+#include <memory>
 
 namespace papper
 {
 
 template <typename SinkT, typename... ConstructionArgs>
-    requires std::derived_from<SinkT, detail::SinkBase>
-SinkRef get_or_create_sink(std::string_view name, ConstructionArgs... args)
+    requires std::derived_from<SinkT, detail::Sink>
+std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
+                                          ConstructionArgs... args)
 {
     return detail::SinkStore::get_or_create_instance()
         .get_or_create_sink<SinkT>(name, args...);
 }
 
-template <typename... Sinks>
-    requires(std::is_same_v<Sinks, SinkRef> && ...)
-inline void set_sinks(Sinks... sinks)
+template <typename... SinkTs>
+    requires(std::derived_from<SinkTs, detail::Sink> && ...)
+inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
 {
     bool found_null_sink = false;
-    auto check_if_null = [&found_null_sink](SinkRef sink) {
-        if (sink == nullptr)
-        {
-            found_null_sink = true;
-        }
-    };
+
+    auto check_if_null
+        = [&found_null_sink](std::shared_ptr<detail::Sink> sink) {
+              if (sink == nullptr)
+              {
+                  found_null_sink = true;
+              }
+          };
+
     (check_if_null(sinks), ...);
+
     if (found_null_sink)
     {
         detail::diagnostics::report(
             DiagnosticLevel::Warning,
-            "Called set_sinks() with at least one invalid sink (nullptr). "
+            "Called set_sinks() with at least one sink being nullptr. "
             "Ignoring the call.");
         return;
     }
@@ -51,13 +50,13 @@ inline void set_sinks(Sinks... sinks)
     detail::push_control_event(detail::ControlEventType::SetSinks, event);
 }
 
-inline void register_sink(SinkRef sink)
+inline void register_sink(std::shared_ptr<detail::Sink> sink)
 {
     if (sink == nullptr)
     {
         detail::diagnostics::report(DiagnosticLevel::Warning,
-                                    "Called register_sink() with an invalid "
-                                    "sink (nullptr). Ignoring the call.");
+                                    "Called register_sink() with a sink that "
+                                    "is nullptr. Ignoring the call.");
         return;
     }
 
@@ -67,13 +66,14 @@ inline void register_sink(SinkRef sink)
     detail::push_control_event(detail::ControlEventType::RegisterSink, event);
 }
 
-inline void unregister_sink(SinkRef sink)
+inline void unregister_sink(std::shared_ptr<detail::Sink> sink)
 {
     if (sink == nullptr)
     {
-        detail::diagnostics::report(DiagnosticLevel::Warning,
-                                    "Called unregister_sink() with an invalid "
-                                    "sink (nullptr). Ignoring the call.");
+        detail::diagnostics::report(
+            DiagnosticLevel::Warning,
+            "Called unregister_sink() with a sink that "
+            "is nullptr. Ignoring the call.");
         return;
     }
 

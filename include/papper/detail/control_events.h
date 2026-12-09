@@ -2,7 +2,7 @@
 
 #include <cstdlib>
 
-#include "papper/detail/codec.h"
+#include "codec.h"
 
 namespace papper::detail
 {

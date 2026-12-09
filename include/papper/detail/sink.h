@@ -1,235 +1,213 @@
 #pragma once
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <fmt/format.h>
 #include <memory>
 
 #include "color.h"
-#include "globals.h"
+#include "control_events.h"
+#include "level.h"
 #include "pattern.h"
-#include "platform.h"
-#include "time.h"
-
-#if defined(PAPPER_LINUX) || defined(PAPPER_UNIX) || defined(PAPPER_APPLE)
-#include <unistd.h>
-#endif
-
-namespace papper
-{
-
-enum class FlushMode
-{
-    Auto, // Will use LineEnd for terminals and BufferFull for files
-    LineEnd,
-    BufferFull,
-};
-
-struct FlushConfig
-{
-    FlushMode flush_mode = FlushMode::Auto;
-    size_t buffer_size = detail::globals::default_flush_buffer_size;
-    size_t max_flush_interval_ms
-        = detail::globals::default_max_flush_interval_ms;
-};
-
-}
 
 namespace papper::detail
 {
 
-class SinkHandler
+class Sink
 {
+    friend class SinkStore;
+    friend class Backend;
+
   public:
-    SinkHandler()
+    Sink() {}
+
+    uint32_t get_id() const
     {
-        _pattern_formatter = PatternFormatterHandler{};
-
-        _sink = stdout;
-        _sink_is_terminal = sink_is_terminal();
-        _sink_supports_colors = get_sink_color_support();
-        _colors_enabled = true;
-
-        _flush_mode = FlushMode::Auto;
-        _buffered_flushing = resolve_flush_mode();
-        _flush_buffer_size = globals::default_flush_buffer_size;
-        _max_flush_interval_ns
-            = (double)(globals::default_max_flush_interval_ms * 1e6);
-        _last_flush_time = (int64_t)read_tsc();
+        return _id;
     }
 
-    ~SinkHandler()
+    /* Public thread safe configuration functions */
+
+    void set_min_level(LogLevel level)
     {
-        flush();
-        close_file(_sink);
+        LogLevel* level_ptr = new LogLevel{ level };
+        ControlEvent event;
+        event.callback_event = CallbackEventData{
+            .cb = [](void* self,
+                     void* level,
+                     void*) { ((Sink*)self)->_min_level = *(LogLevel*)level; },
+            .arg1 = this,
+            .arg2 = level_ptr,
+            .arg3 = nullptr,
+        };
+
+        push_control_event(ControlEventType::Callback, event);
+        delete level_ptr;
     }
 
-    void format_and_buffer(const MessageData& data)
+    template <StaticString PatternStr, size_t MaxFields = 16,
+              size_t MaxFmtStrLen = 1000>
+    auto set_pattern()
     {
-        _pattern_formatter.format(
-            data, _colors_enabled && _sink_supports_colors, _buffer);
-        _buffer.push_back('\n');
-
-        if (!_buffered_flushing || _buffer.size() > _flush_buffer_size)
-        {
-            flush();
-            _last_flush_time = read_tsc();
-        }
+        set_pattern(std::make_unique<
+                    PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>());
     }
 
-    void poll_for_flush_timeout(const Clock& clock)
+    void set_colors(const ColorConfig& colors)
     {
-        if (_buffered_flushing)
-        {
-            int64_t now = (int64_t)read_tsc();
-            if (clock.to_ns(now - _last_flush_time) >= _max_flush_interval_ns)
-            {
-                flush();
-                _last_flush_time = now;
-            }
-        }
+        ColorConfig* colors_ptr = new ColorConfig{ colors };
+        ControlEvent event;
+        event.callback_event = CallbackEventData{
+            .cb =
+                [](void* self, void* colors, void*) {
+                    ((Sink*)self)->_colors = *(ColorConfig*)colors;
+                },
+            .arg1 = this,
+            .arg2 = colors_ptr,
+            .arg3 = nullptr,
+        };
+
+        push_control_event(ControlEventType::Callback, event);
+        delete colors_ptr;
     }
 
-    void flush()
+    void enable_colors()
     {
-        fwrite(_buffer.data(), 1, _buffer.size(), _sink);
-        fflush(_sink);
-        _buffer.clear();
+        ControlEvent event;
+        event.callback_event = CallbackEventData{
+            .cb = [](void* self,
+                     void*,
+                     void*) { ((Sink*)self)->_colors_enabled = true; },
+            .arg1 = this,
+            .arg2 = nullptr,
+            .arg3 = nullptr,
+        };
+
+        push_control_event(ControlEventType::Callback, event);
     }
 
-    void set_new_sink(FILE* file)
+    void disable_colors()
     {
-        if (file == nullptr)
-            return;
+        ControlEvent event;
+        event.callback_event = CallbackEventData{
+            .cb = [](void* self,
+                     void*,
+                     void*) { ((Sink*)self)->_colors_enabled = false; },
+            .arg1 = this,
+            .arg2 = nullptr,
+            .arg3 = nullptr,
+        };
 
-        flush();
-        close_file(_sink);
-
-        _sink = file;
-        // Set to unbuffered mode since papper handles buffering
-        setvbuf(_sink, nullptr, _IONBF, 0);
-
-        _sink_is_terminal = sink_is_terminal();
-        _sink_supports_colors = get_sink_color_support();
-        _buffered_flushing = resolve_flush_mode();
-    }
-
-    void set_flush_behaviour(FlushMode mode, size_t buffer_size,
-                             size_t max_flush_interval_ms)
-    {
-        _flush_mode = mode;
-        _buffered_flushing = resolve_flush_mode();
-
-        _max_flush_interval_ns = (double)(max_flush_interval_ms * 1e6);
-        _flush_buffer_size = buffer_size;
-        if (_flush_buffer_size > _buffer.capacity())
-        {
-            // The buffer is flushed when it's size exceeds
-            // _flush_buffer_size, so allocate 50% more than needed for
-            // some breathing room
-            _buffer.reserve(_flush_buffer_size * 1.5);
-        }
-    }
-
-    void set_new_pattern_formatter(
-        std::unique_ptr<PatternFormatterBase> formatter)
-    {
-        _pattern_formatter.set_new_pattern_formatter(std::move(formatter));
-    }
-
-    void set_new_colors(std::unique_ptr<const ColorConfig> colors)
-    {
-        _pattern_formatter.set_new_colors(std::move(colors));
-    }
-
-    void set_colors_enabled(bool enabled)
-    {
-        _colors_enabled = enabled;
+        push_control_event(ControlEventType::Callback, event);
     }
 
   private:
-    void close_file(FILE* file)
+    /* Members that can/must be overriden/defined by derived sink classes */
+
+    virtual void write(const LogEventData&) = 0;
+
+    virtual void flush() = 0;
+
+    // Called by SinkStore after construction to see if the sink has a valid
+    // state or not
+    //
+    // Return false to make get_or_create_sink() reject the sink and
+    // return a nullptr instead of the sink pointer
+    //
+    // The reason for the sink being invalid can be written to the passed
+    // string
+    virtual bool is_valid(std::string& reason) const
     {
-        if (file != stdout && file != stderr)
-        {
-            fclose(file);
-        }
+        (void)reason;
+        return true;
     }
 
-    // Returns whether or not the sink should use buffered flushing based on
-    // the flush mode If mode is auto, use buffered flushing only for files
-    bool resolve_flush_mode() const
+    // Can be overridden to signal that this sink supports colored output
+    virtual bool supports_colors() const
     {
-        if (_flush_mode == FlushMode::Auto)
+        return false;
+    }
+
+  protected:
+    /* Helpers to be used in write() */
+
+    void format_log_event(const LogEventData& event, std::string& dest,
+                          const bool format_with_colors)
+    {
+        if (format_with_colors)
         {
-            return !_sink_is_terminal;
+            _pattern_formatter->format(event, dest, _colors);
         }
         else
         {
-            return _flush_mode == FlushMode::BufferFull;
+            _pattern_formatter->format(event, dest);
         }
-    }
-
-    bool sink_is_terminal() const
-    {
-#if defined(PAPPER_LINUX) || defined(PAPPER_UNIX) || defined(PAPPER_APPLE)
-        const int fd = fileno(_sink);
-        return fd >= 0 && isatty(fd) != 0;
-#else
-        // No windows support for now I can't test on there, assume it's a
-        // regular file
-        return false;
-#endif
-    }
-
-    bool get_sink_color_support() const
-    {
-#if defined(PAPPER_LINUX) || defined(PAPPER_UNIX) || defined(PAPPER_APPLE)
-        if (_sink == nullptr)
-            return false;
-
-        // Check if sink is regular file
-        if (!sink_is_terminal())
-        {
-            return false;
-        }
-
-        // Check if sink is terminal but still doesn't support color codes
-        const char* term = std::getenv("TERM");
-        if (term == nullptr || term[0] == '\0'
-            || std::strcmp(term, "dumb") == 0)
-        {
-            return false;
-        }
-
-        // no-color.org
-        const char* no_color = std::getenv("NO_COLOR");
-        if (no_color != nullptr && no_color[0] != '\0')
-        {
-            return false;
-        }
-
-        return true;
-#else
-        // No windows support for now I can't test on there
-        return false;
-#endif
     }
 
   private:
-    PatternFormatterHandler _pattern_formatter;
+    /* Called internally by papper, can not be accessed or overridden by
+     * derived sink classes */
 
-    FILE* _sink;
-    bool _sink_is_terminal;
-    bool _sink_supports_colors;
+    // Applies level and tag filters and calles write()
+    // This should be the only entry point for a message into a sink and is
+    // called by the backend
+    void try_write(const LogEventData& message)
+    {
+        if (message.level >= _min_level)
+        {
+            write(message);
+        }
+    }
+
+    // Must be called by SinkStore after this sink has been constructed to set
+    // defaults
+    void init_common_sink_members(
+        const uint32_t id, LogLevel min_level,
+        std::unique_ptr<PatternFormatterBase> pattern,
+        const ColorConfig& colors, bool colors_enabled)
+    {
+        _id = id;
+        _min_level = min_level;
+        _pattern_formatter = std::move(pattern);
+        _colors = colors;
+        _colors_enabled = colors_enabled;
+    }
+
+    // Private overload for set_pattern() which takes an already created
+    // formatter
+    // Called by SinkStore
+    void set_pattern(std::unique_ptr<PatternFormatterBase> formatter)
+    {
+        PatternFormatterBase* formatter_raw = formatter.release();
+
+        ControlEvent event;
+        event.callback_event = CallbackEventData{
+            .cb =
+                [](void* self, void* formatter, void*) {
+                    // The sink takes ownership of the formatter pointer
+                    std::unique_ptr<PatternFormatterBase> formatter_unique{ (
+                        PatternFormatterBase*)formatter };
+                    ((Sink*)self)->_pattern_formatter
+                        = std::move(formatter_unique);
+                },
+            .arg1 = this,
+            .arg2 = formatter_raw,
+            .arg3 = nullptr
+        };
+
+        if (push_control_event(ControlEventType::Callback, event)
+            == ControlEventResult::NotProcessed)
+        {
+            // Callback never ran so we need to delete the memory
+            delete formatter_raw;
+        }
+    }
+
+  protected:
+    // These are initialized in init() by SinkStore
+    uint32_t _id;
+    LogLevel _min_level;
+    std::unique_ptr<PatternFormatterBase> _pattern_formatter;
+    ColorConfig _colors;
     bool _colors_enabled;
-
-    Buffer _buffer;
-    FlushMode _flush_mode;
-    bool _buffered_flushing;
-    size_t _flush_buffer_size;
-    double _max_flush_interval_ns;
-    int64_t _last_flush_time;
 };
 
 }

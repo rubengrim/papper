@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <memory>
 #include <source_location>
 #include <string>
 #include <string_view>
@@ -19,14 +18,14 @@
 #include <fmt/format.h>
 
 #include "codec.h"
+#include "console_sink.h"
 #include "control_events.h"
+#include "diagnostics.h"
 #include "globals.h"
 #include "level.h"
-#include "papper/detail/diagnostics.h"
-#include "papper/detail/sink_store.h"
 #include "pattern.h"
 #include "queue.h"
-#include "sink_base.h"
+#include "sink_store.h"
 #include "static_ref.h"
 #include "time.h"
 
@@ -44,7 +43,7 @@ namespace papper::detail
 struct CallSiteStaticData
 {
     LogLevel level;
-    void (*decoding_fn)(fmt::memory_buffer&, const std::byte*&);
+    void (*decoding_fn)(std::string&, const std::byte*&);
     std::source_location location;
 };
 
@@ -119,7 +118,7 @@ using decoded_t = typename Codec<T>::DecodedT;
 // Returns void but is marked auto so clangd can't skip it and lose in-editor
 // format string/argument validation
 template <typename CompiledFmtStr, typename... Args>
-auto decode_and_format(fmt::memory_buffer& out, const std::byte*& args_data)
+auto decode_and_format(std::string& out, const std::byte*& args_data)
 {
     std::tuple<decoded_t<Args>...> args;
 
@@ -130,7 +129,8 @@ auto decode_and_format(fmt::memory_buffer& out, const std::byte*& args_data)
 
     std::apply(
         [&](auto&... v) {
-            return fmt::format_to(fmt::appender(out), CompiledFmtStr{}, v...);
+            return fmt::format_to(
+                std::back_inserter(out), CompiledFmtStr{}, v...);
         },
         args);
 }
@@ -535,7 +535,7 @@ class Backend
         header.static_data->decoding_fn(_log_message_formatting_buffer,
                                         buffer);
 
-        MessageData message_data = {
+        LogEventData event_data = {
             .level = header.static_data->level,
             .thread_name = context->get_name().data(),
             .timestamp
@@ -543,14 +543,13 @@ class Backend
             .filename = header.static_data->location.file_name(),
             .functionname = header.static_data->location.function_name(),
             .linenumber = header.static_data->location.line(),
-            .message = std::string_view(_log_message_formatting_buffer.data(),
-                                        _log_message_formatting_buffer.size()),
+            .message = std::string_view(_log_message_formatting_buffer),
         };
 
-        // Write the message to every sink
+        // Write the event to every active sink
         for (auto& sink : _active_sinks)
         {
-            sink->write(message_data);
+            sink->try_write(event_data);
         }
 
         return total_event_size;
@@ -705,7 +704,7 @@ class Backend
         } while (processed_events_this_iter);
     }
 
-    // Rebuilds the list of active SinkRefs from the mask of sink ids
+    // Rebuilds the list of active sinks from the mask of sink ids
     void rebuild_active_sink_list()
     {
         _active_sinks.clear();
@@ -738,7 +737,7 @@ class Backend
 
         _backend_thread = std::thread([this]() {
             // Create and set the default sink
-            SinkRef default_sink
+            auto default_sink
                 = SinkStore::get_or_create_instance()
                       .get_or_create_sink<ConsoleSink>("papper_default_sink");
             _active_sinks_mask = pack_sinks_into_id_mask(default_sink);
@@ -788,9 +787,9 @@ class Backend
     std::atomic<ThreadContextNode*> _head = nullptr;
     // A 1 at bit i of the mask means that sink with id i is active
     uint64_t _active_sinks_mask;
-    std::vector<SinkRef> _active_sinks;
+    std::vector<std::shared_ptr<Sink>> _active_sinks;
     Clock _clock;
-    fmt::memory_buffer _log_message_formatting_buffer;
+    std::string _log_message_formatting_buffer;
     std::chrono::system_clock::duration _sleep_duration
         = std::chrono::microseconds(100);
     std::thread _backend_thread;
