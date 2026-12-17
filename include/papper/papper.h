@@ -185,125 +185,70 @@ inline void set_diagnostic_handler(DiagnosticHandler handler)
 #define PAPPER_LEVEL_INFO  2
 #define PAPPER_LEVEL_WARN  3
 #define PAPPER_LEVEL_ERROR 4
+#define PAPPER_LEVEL_FATAL 5
 
 #ifndef PAPPER_MIN_LEVEL
 #define PAPPER_MIN_LEVEL PAPPER_LEVEL_TRACE
 #endif
 
 #if PAPPER_MIN_LEVEL <= PAPPER_LEVEL_TRACE
-#define PAPPER_TRACE(fmt_str, ...) \
-    PAPPER_LOG_IMPL(false, papper::LogLevel::Trace, fmt_str __VA_OPT__(, ) __VA_ARGS__)
-#define PAPPER_TRACE_B(fmt_str, ...) \
-    PAPPER_LOG_IMPL(true, papper::LogLevel::Trace, fmt_str __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_TRACE(arg1, ...) \
+    PAPPER_LOG_IMPL(false, papper::LogLevel::Trace, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_TRACE_B(arg1, ...) \
+    PAPPER_LOG_IMPL(true, papper::LogLevel::Trace, arg1 __VA_OPT__(, ) __VA_ARGS__)
 #else
 #define PAPPER_TRACE(...) (void)0 
 #define PAPPER_TRACE_B(...) (void)0
 #endif
 
 #if PAPPER_MIN_LEVEL <= PAPPER_LEVEL_DEBUG
-#define PAPPER_DEBUG(fmt_str, ...) \
-    PAPPER_LOG_IMPL(false, papper::LogLevel::Debug, fmt_str __VA_OPT__(, ) __VA_ARGS__)
-#define PAPPER_DEBUG_B(fmt_str, ...) \
-    PAPPER_LOG_IMPL(true, papper::LogLevel::Debug, fmt_str __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_DEBUG(arg1, ...) \
+    PAPPER_LOG_IMPL(false, papper::LogLevel::Debug, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_DEBUG_B(arg1, ...) \
+    PAPPER_LOG_IMPL(true, papper::LogLevel::Debug, arg1 __VA_OPT__(, ) __VA_ARGS__)
 #else
 #define PAPPER_DEBUG(...) (void)0
 #define PAPPER_DEBUG_B(...) (void)0
 #endif
 
 #if PAPPER_MIN_LEVEL <= PAPPER_LEVEL_INFO
-#define PAPPER_INFO(fmt_str, ...) \
-    PAPPER_LOG_IMPL(false, papper::LogLevel::Info, fmt_str __VA_OPT__(, ) __VA_ARGS__)
-#define PAPPER_INFO_B(fmt_str, ...) \
-    PAPPER_LOG_IMPL(true, papper::LogLevel::Info, fmt_str __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_INFO(arg1, ...) \
+    PAPPER_LOG_IMPL(false, papper::LogLevel::Info, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_INFO_B(arg1, ...) \
+    PAPPER_LOG_IMPL(true, papper::LogLevel::Info, arg1 __VA_OPT__(, ) __VA_ARGS__)
 #else
 #define PAPPER_INFO(...) (void)0
 #define PAPPER_INFO_B(...) (void)0
 #endif
 
 #if PAPPER_MIN_LEVEL <= PAPPER_LEVEL_WARN
-#define PAPPER_WARN(fmt_str, ...) \
-    PAPPER_LOG_IMPL(false, papper::LogLevel::Warn, fmt_str __VA_OPT__(, ) __VA_ARGS__)
-#define PAPPER_WARN_B(fmt_str, ...) \
-    PAPPER_LOG_IMPL(true, papper::LogLevel::Warn, fmt_str __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_WARN(arg1, ...) \
+    PAPPER_LOG_IMPL(false, papper::LogLevel::Warn, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_WARN_B(arg1, ...) \
+    PAPPER_LOG_IMPL(true, papper::LogLevel::Warn, arg1 __VA_OPT__(, ) __VA_ARGS__)
 #else
 #define PAPPER_WARN(...) (void)0
 #define PAPPER_WARN_B(...) (void)0
 #endif
 
 #if PAPPER_MIN_LEVEL <= PAPPER_LEVEL_ERROR
-#define PAPPER_ERROR(fmt_str, ...) \
-    PAPPER_LOG_IMPL(false, papper::LogLevel::Error, fmt_str __VA_OPT__(, ) __VA_ARGS__)
-#define PAPPER_ERROR_B(fmt_str, ...) \
-    PAPPER_LOG_IMPL(true, papper::LogLevel::Error, fmt_str __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_ERROR(arg1, ...) \
+    PAPPER_LOG_IMPL(false, papper::LogLevel::Error, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_ERROR_B(arg1, ...) \
+    PAPPER_LOG_IMPL(true, papper::LogLevel::Error, arg1 __VA_OPT__(, ) __VA_ARGS__)
 #else
 #define PAPPER_ERROR(...) (void)0
 #define PAPPER_ERROR_B(...) (void)0
 #endif
 
-// Shorter names
-#ifdef PAPPER_DEFINE_SHORT_NAMES
-#define LOG_TRACE(fmt_str, ...) \
-    PAPPER_TRACE(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_INFO(fmt_str, ...) \
-    PAPPER_INFO(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_DEBUG(fmt_str, ...) \
-    PAPPER_DEBUG(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_WARN(fmt_str, ...) \
-    PAPPER_WARN(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_ERROR(fmt_str, ...) \
-    PAPPER_ERROR(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_TRACE_B(fmt_str, ...) \
-    PAPPER_TRACE_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_INFO_B(fmt_str, ...) \
-    PAPPER_INFO_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_DEBUG_B(fmt_str, ...) \
-    PAPPER_DEBUG_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_WARN_B(fmt_str, ...) \
-    PAPPER_WARN_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define LOG_ERROR_B(fmt_str, ...) \
-    PAPPER_ERROR_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-#endif
-
-// Very short names
-#ifdef PAPPER_DEFINE_VERY_SHORT_NAMES
-#define TRACE(fmt_str, ...) \
-    PAPPER_TRACE(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define INFO(fmt_str, ...) \
-    PAPPER_INFO(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define DEBUG(fmt_str, ...) \
-    PAPPER_DEBUG(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define WARN(fmt_str, ...) \
-    PAPPER_WARN(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define ERROR(fmt_str, ...) \
-    PAPPER_ERROR(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define TRACE_B(fmt_str, ...) \
-    PAPPER_TRACE_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define INFO_B(fmt_str, ...) \
-    PAPPER_INFO_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define DEBUG_B(fmt_str, ...) \
-    PAPPER_DEBUG_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define WARN_B(fmt_str, ...) \
-    PAPPER_WARN_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
-
-#define ERROR_B(fmt_str, ...) \
-    PAPPER_ERROR_B(fmt_str  __VA_OPT__(, ) __VA_ARGS__)
+#if PAPPER_MIN_LEVEL <= PAPPER_LEVEL_FATAL
+#define PAPPER_FATAL(arg1, ...) \
+    PAPPER_LOG_IMPL(false, papper::LogLevel::Fatal, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#define PAPPER_FATAL_B(arg1, ...) \
+    PAPPER_LOG_IMPL(true, papper::LogLevel::Fatal, arg1 __VA_OPT__(, ) __VA_ARGS__)
+#else
+#define PAPPER_ERROR(...) (void)0
+#define PAPPER_ERROR_B(...) (void)0
 #endif
 
 // clang-format on

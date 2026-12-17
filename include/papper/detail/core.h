@@ -27,6 +27,7 @@
 #include "queue.h"
 #include "sink_store.h"
 #include "static_ref.h"
+#include "tag.h"
 #include "time.h"
 
 #if defined(PAPPER_LINUX)
@@ -43,6 +44,7 @@ namespace papper::detail
 struct CallSiteStaticData
 {
     LogLevel level;
+    TagBundle tags;
     void (*decoding_fn)(std::string&, const std::byte*&);
     std::source_location location;
 };
@@ -538,13 +540,14 @@ class Backend
 
         LogEventData event_data = {
             .level = header.static_data->level,
-            .thread_name = context->get_name().data(),
+            .tag_names = header.static_data->tags.display_name_sv(),
+            .thread_name = context->get_name(),
             .timestamp
             = _clock.timestamp_to_local_system_time(header.timestamp),
             .filename = header.static_data->location.file_name(),
-            .functionname = header.static_data->location.function_name(),
+            .function_name = header.static_data->location.function_name(),
             .linenumber = header.static_data->location.line(),
-            .message = std::string_view(_log_message_formatting_buffer),
+            .message = _log_message_formatting_buffer,
         };
 
         // Write the event to every active sink
@@ -1076,21 +1079,121 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     q.commit_write(write.new_write_pos);
 }
 
-} // end namespace papper::detail
-
-// clang-format off
-
-#define PAPPER_LOG_IMPL(block, level, fmt_str, ...)                         \
-{                                                                           \
-    static constexpr auto compiled_fmt_str = FMT_COMPILE(fmt_str);          \
-    static constexpr papper::detail::CallSiteStaticData static_data = {     \
-        level,                                                              \
-        decltype(papper::detail::get_decoding_function(                     \
-            compiled_fmt_str __VA_OPT__(,) __VA_ARGS__))::value,            \
-        std::source_location::current(),                                    \
-    };                                                                      \
-    papper::detail::push_log_event<block>(                                  \
-            &static_data __VA_OPT__(,) __VA_ARGS__);                        \
+// If the call has tags, the second argument is the format string, otherwise
+// the first argument is the format string
+template <bool FirstArgIsTags, typename FirstArgF, typename SecondArgF>
+consteval std::string_view get_fmt_str(FirstArgF arg1, SecondArgF arg2)
+{
+    if constexpr (FirstArgIsTags)
+    {
+        return arg2();
+    }
+    else
+    {
+        return arg1();
+    }
 }
 
-// clang-format on
+/* Utilities for the PAPPER_LOG_IMPL macro: */
+
+// If the call has tags, the first argument is the format string, so it should
+// not be pushed as a format arg
+template <bool FirstArgIsTags, bool Blocking, typename First, typename... Rest>
+void resolve_args_and_push_event(const CallSiteStaticData& static_data,
+                                 First&& first, Rest&&... rest)
+{
+    if constexpr (FirstArgIsTags)
+    {
+        push_log_event<Blocking>(&static_data, rest...);
+    }
+    else
+    {
+        push_log_event<Blocking>(&static_data, first, rest...);
+    }
+}
+
+// Specialization for log calls with no tags and no format args, only a format
+// string
+template <bool FirstArgIsTags, bool Blocking>
+void resolve_args_and_push_event(const CallSiteStaticData& static_data)
+{
+    push_log_event<Blocking>(&static_data);
+}
+
+// This is only declared, and never called
+//
+// It is used together with decltype to get the correct DecodingFunction, which
+// holds the actual function pointer
+template <bool HasTags, typename CompileFmtStr, typename First,
+          typename... Rest>
+auto get_decoding_fn(CompileFmtStr, First&&, Rest&&...) -> std::conditional_t<
+    HasTags, DecodingFunction<CompileFmtStr, std::remove_cvref_t<Rest>...>,
+    DecodingFunction<CompileFmtStr, std::remove_cvref_t<First>,
+                     std::remove_cvref_t<Rest>...>>;
+
+// Specialization for log calls with no tags and no format args, only a format
+// string
+template <bool HasTags, typename CompileFmtStr>
+auto get_decoding_fn(CompileFmtStr) -> DecodingFunction<CompileFmtStr>;
+
+template <typename T>
+constexpr bool is_tags_v
+    = std::is_same_v<std::remove_cvref_t<T>, Tag>
+      || std::is_same_v<std::remove_cvref_t<T>, TagBundle>;
+
+template <bool ArgIsTags, typename ArgF>
+consteval TagBundle get_tag_bundle(ArgF arg)
+{
+    if constexpr (ArgIsTags)
+    {
+        return TagBundle{ arg() };
+    }
+    else
+    {
+        return TagBundle{};
+    }
+}
+
+} // end namespace papper::detail
+
+#define PAPPER_GET_FIRST(first, ...) first
+
+// Like FMT_COMPILE() but works for std::string_view
+#define PAPPER_COMPILE_STRING(str)                                            \
+    [] {                                                                      \
+        struct PapperCompileString : fmt::compiled_string                     \
+        {                                                                     \
+            using char_type = char;                                           \
+            constexpr explicit operator fmt::string_view() const              \
+            {                                                                 \
+                return str;                                                   \
+            }                                                                 \
+        };                                                                    \
+        return PapperCompileString{};                                         \
+    }()
+
+#define PAPPER_LOG_IMPL(blocking, level, tags_or_fmt_str, ...)                \
+    {                                                                         \
+        static constexpr bool is_tags                                         \
+            = papper::detail::is_tags_v<decltype(tags_or_fmt_str)>;           \
+        static constexpr papper::TagBundle tags                               \
+            = papper::detail::get_tag_bundle<is_tags>(                        \
+                [&]() -> decltype(auto) { return (tags_or_fmt_str); });       \
+        static constexpr std::string_view fmt_str                             \
+            = papper::detail::get_fmt_str<is_tags>(                           \
+                [&]() -> decltype(auto) { return (tags_or_fmt_str); },        \
+                [&]() {                                                       \
+                    return PAPPER_GET_FIRST(__VA_ARGS__ __VA_OPT__(, ) "");   \
+                });                                                           \
+        static constexpr auto compile_fmt_str                                 \
+            = PAPPER_COMPILE_STRING(fmt_str);                                 \
+        static constexpr papper::detail::CallSiteStaticData static_data = {   \
+            level,                                                            \
+            tags,                                                             \
+            decltype(papper::detail::get_decoding_fn<is_tags>(                \
+                compile_fmt_str __VA_OPT__(, ) __VA_ARGS__))::value,          \
+            std::source_location::current(),                                  \
+        };                                                                    \
+        papper::detail::resolve_args_and_push_event<is_tags, blocking>(       \
+            static_data __VA_OPT__(, ) __VA_ARGS__);                          \
+    }

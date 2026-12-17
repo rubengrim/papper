@@ -12,6 +12,7 @@ enum LogLevel : uint8_t
     Info,
     Warn,
     Error,
+    Fatal,
 };
 
 }

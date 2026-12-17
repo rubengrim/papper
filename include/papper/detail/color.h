@@ -112,6 +112,7 @@ struct ColorConfig
     Color info{ ColorCode::white };
     Color warn{ ColorCode::yellow };
     Color error{ ColorCode::red };
+    Color fatal{ ColorCode::bright_red, ColorCode::underline };
 };
 
 }

@@ -24,10 +24,11 @@ namespace papper::detail
 struct LogEventData
 {
     LogLevel level;
-    const char* thread_name;
+    std::string_view tag_names;
+    std::string_view thread_name;
     std::chrono::sys_time<std::chrono::nanoseconds> timestamp;
-    const char* filename;
-    const char* functionname;
+    std::string_view filename;
+    std::string_view function_name;
     uint32_t linenumber;
     std::string_view message;
 };
@@ -35,6 +36,7 @@ struct LogEventData
 enum class PatternFieldType
 {
     Level,
+    Tags,
     ThreadName,
     Date,
     Time,
@@ -60,7 +62,7 @@ enum class PatternFieldSpec
     TimeHMSus,    // 16:08:09.796341
     TimeHMSns,    // 16:08:09.796341126
     FileNameOnly, // file.txt
-    ColorLevel,   // Will use configured log level color
+    ColorLevel,   // Will use the log level color
     ColorReset,   // Ansi reset code
     ColorCustom,
 };
@@ -121,6 +123,16 @@ get_and_validate_field(const std::string_view field_name,
         else if (spec == "short")
         {
             field.spec = PatternFieldSpec::LevelShort;
+            return {};
+        }
+        return ParsingError::InvalidFieldSpec;
+    }
+    if (field_name == "tags")
+    {
+        field.type = PatternFieldType::Tags;
+        if (spec == "")
+        {
+            field.spec = PatternFieldSpec::None;
             return {};
         }
         return ParsingError::InvalidFieldSpec;
@@ -395,6 +407,7 @@ expand_field(const PatternField field, std::string_view spec_name,
             PUSH_AND_RETURN_ON_ERROR("}");
         }
     }
+
     return {};
 }
 
@@ -692,6 +705,8 @@ constexpr std::string_view level_to_name(LogLevel level)
             return "WARN ";
         case LogLevel::Error:
             return "ERROR";
+        case LogLevel::Fatal:
+            return "FATAL";
         }
         return "UNKNOWN";
     }
@@ -709,6 +724,8 @@ constexpr std::string_view level_to_name(LogLevel level)
             return "W";
         case LogLevel::Error:
             return "E";
+        case LogLevel::Fatal:
+            return "F";
         }
         return "UNKNOWN";
     }
@@ -726,6 +743,8 @@ constexpr std::string_view level_to_name(LogLevel level)
             return "WARN";
         case LogLevel::Error:
             return "ERROR";
+        case LogLevel::Fatal:
+            return "FATAL";
         }
         return "UNKNOWN";
     }
@@ -744,6 +763,8 @@ inline std::string_view get_level_color(const ColorConfig& colors,
         return colors.warn.color;
     else if (level == LogLevel::Error)
         return colors.error.color;
+    else if (level == LogLevel::Fatal)
+        return colors.fatal.color;
     else
         return "";
 }
@@ -757,6 +778,8 @@ constexpr decltype(auto) get_field(const LogEventData& data,
 {
     if constexpr (Field.type == PatternFieldType::Level)
         return (level_to_name<Field>(data.level));
+    else if constexpr (Field.type == PatternFieldType::Tags)
+        return (data.tag_names);
     else if constexpr (Field.type == PatternFieldType::Color)
         return (get_level_color(colors, data.level));
     else if constexpr (Field.type == PatternFieldType::Date)
@@ -766,7 +789,7 @@ constexpr decltype(auto) get_field(const LogEventData& data,
     else if constexpr (Field.type == PatternFieldType::File)
         return (data.filename);
     else if constexpr (Field.type == PatternFieldType::Function)
-        return (data.functionname);
+        return (data.function_name);
     else if constexpr (Field.type == PatternFieldType::Line)
         return (data.linenumber);
     else if constexpr (Field.type == PatternFieldType::Message)

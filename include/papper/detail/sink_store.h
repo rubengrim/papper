@@ -222,8 +222,8 @@ class SinkStore
         // Set defaults
         _pattern_default = std::make_unique<PatternFormatter<
             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-            "{color:underline}{file}:{line}{color:reset} "
-            "{color:level}{message}{color:reset}">>();
+            "{file}:{line} "
+            "{color:level}{tags}{message}{color:reset}">>();
         _colors_default = ColorConfig{};
         _colors_enabled_default = true;
     };
