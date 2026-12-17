@@ -146,8 +146,9 @@ template <typename CompiledFmtStr, typename... Args>
 DecodingFunction<CompiledFmtStr, std::remove_cvref_t<Args>...>
 get_decoding_function(CompiledFmtStr, Args&&...);
 
-// Small wrapper around a buffer, how many bytes it contains, and how much has
-// been read from it
+// Small wrapper around a byte array, how many bytes it contains, and how much
+// has been read from it
+//
 // Stored in the ThreadContext so the backend can copy the frontend queue and
 // read from this instead
 struct QueueCopyBuffer

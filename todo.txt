@@ -2,9 +2,8 @@
 - (Set custom level name)
 - Aliasing penalties in Codec? (check quill Codec.h)
 - Aggregate min sink levels (and tag filters) from all sinks into the backend to be able to filter messages out earlier 
-- Maybe use std::string instead of fmt::memory_buffer for formatting in the sink?
 - No-RTTI
-- Move sink write() and flush() to private/protected and add backend as friend
+- constinit in log macro statics
 
 
 (sudo cpupower frequency-set -g performance)

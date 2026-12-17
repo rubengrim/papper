@@ -2,10 +2,11 @@
 
 // IWYU pragma: always_keep
 
+#include <memory>
+
 #include "detail/core.h"
 #include "detail/sink.h"
 #include "detail/sink_store.h"
-#include <memory>
 
 namespace papper
 {

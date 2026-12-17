@@ -1,7 +1,5 @@
 #pragma once
 
-#include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <iterator>
@@ -18,25 +16,10 @@
 
 #include "color.h"
 #include "level.h"
+#include "static_string.h"
 
 namespace papper::detail
 {
-
-// https://blog.ganets.ky/StaticString/
-template <size_t N>
-struct StaticString
-{
-    static constexpr size_t size = N;
-    std::array<char, N> data;
-
-    constexpr StaticString(const char (&input)[N + 1])
-    {
-        std::copy_n(input, N, data.begin());
-    }
-};
-
-template <std::size_t N>
-StaticString(const char (&)[N]) -> StaticString<N - 1>;
 
 struct LogEventData
 {
@@ -420,8 +403,8 @@ consteval auto parse_pattern(bool ignore_color_fields)
 {
     Pattern<MaxFmtStrLen, MaxFields> result{};
 
-    const std::size_t size = PatternStr.size;
-    std::size_t i = 0;
+    const size_t size = PatternStr.size;
+    size_t i = 0;
 
     auto push_char
         = [&result](char c) { result.fmt_str[result.fmt_str_len++] = c; };
@@ -874,7 +857,7 @@ class PatternFormatter : public PatternFormatterBase
 
     // Serves the same purpose as FMT_COMPILE
     template <bool UseColors>
-    struct CompiledFmtStr : fmt::compiled_string
+    struct Compiled : fmt::compiled_string
     {
         using char_type = char;
         constexpr explicit operator fmt::string_view() const
@@ -899,9 +882,8 @@ class PatternFormatter : public PatternFormatterBase
 
         std::apply(
             [&out](const auto&... x) {
-                fmt::format_to(std::back_inserter(out),
-                               CompiledFmtStr<UseColors>{},
-                               x...);
+                fmt::format_to(
+                    std::back_inserter(out), Compiled<UseColors>{}, x...);
             },
             args);
     }
