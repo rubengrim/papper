@@ -7,7 +7,6 @@
 #include <unistd.h>
 
 #include "papper/detail/diagnostics.h"
-#include "papper/detail/event.h"
 #include "papper/log_event.h"
 #include "papper/sink.h"
 
@@ -22,7 +21,11 @@ class FileSink final : public Sink
     FileSink(const std::filesystem::path& path, const bool truncate = true)
     {
         FILE* file = std::fopen(path.c_str(), truncate ? "w" : "a");
-        if (file == nullptr)
+        if (file != nullptr)
+        {
+            _file = file;
+        }
+        else
         {
             diagnostics::report(
                 DiagnosticLevel::Error,
@@ -31,10 +34,17 @@ class FileSink final : public Sink
                 std::strerror(errno));
             _file = nullptr;
         }
-        else
+    }
+
+    FileSink(FILE* file)
+    {
+        if (file == nullptr)
         {
-            _file = file;
+            diagnostics::report(DiagnosticLevel::Error,
+                                "Constructing FileSink with nullptr FILE*");
         }
+
+        _file = file;
     }
 
     ~FileSink()
@@ -113,5 +123,4 @@ class FileSink final : public Sink
     std::string _buffer;
     size_t _buffer_flush_size = 128000;
 };
-
 }

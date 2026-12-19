@@ -213,7 +213,8 @@ class Sink
     // These are initialized in init() by SinkStore
     uint32_t _id;
     LogLevel _min_level;
-    bool (*_tag_filter_fn)(const TagBundle&);
+    bool (*_tag_filter_fn)(const TagBundle&)
+        = [](const TagBundle&) { return true; };
     std::unique_ptr<detail::PatternFormatterBase> _pattern_formatter;
     ColorConfig _colors;
     bool _colors_enabled;

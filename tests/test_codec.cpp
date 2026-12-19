@@ -8,7 +8,7 @@
 
 #include "fmt/format.h"
 #include "papper/detail/codec.h"
-#include "papper/detail/core.h"
+#include "papper/detail/frontend.h"
 
 using papper::detail::Codec;
 using papper::detail::decoded_t;

@@ -143,8 +143,8 @@ inline constexpr size_t control_event_encoded_size
     = sizeof(EventHeader) + sizeof(ControlEventType) + sizeof(ControlEvent)
       + sizeof(std::atomic<ThreadControlEventStatus>*);
 
-// Defined in core.h but declared here so that headers core.h depends on can
-// push control events without including core.h
+// Defined in frontend.h but declared here so that headers frontend.h depends
+// on can push control events without including frontend.h
 inline ControlEventResult push_control_event(ControlEventType type,
                                              const ControlEvent& event);
 

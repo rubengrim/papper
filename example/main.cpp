@@ -6,7 +6,7 @@
 #include <thread>
 #include <unistd.h>
 
-#include "papper/console_sink.h"
+#include "papper/file_sink.h"
 #include "papper/papper.h"
 #include "papper/tag.h"
 
@@ -25,9 +25,10 @@ int main()
     // PAPPER_ERROR(tag1 | tag2, "processed 153 entities during broad phase");
     // PAPPER_FATAL(tag1 | tag2, "processed 153 entities during broad phase");
 
-    // auto csink = papper::
-    //
-    //     papper::set_sinks(csink);
+    auto fsink = papper::get_or_create_sink<papper::FileSink>(
+        "file console sink", stdout);
+
+    papper::set_sinks(fsink);
 
     for (int i = 0; i < 10000; i++)
     {

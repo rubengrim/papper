@@ -1,7 +1,7 @@
 #pragma once
 
 #include "papper/detail/control_event.h"
-#include "papper/detail/core.h"
+#include "papper/detail/frontend.h"
 
 namespace papper
 {

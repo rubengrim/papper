@@ -4,7 +4,7 @@
 
 #include <memory>
 
-#include "papper/detail/core.h"
+#include "papper/detail/backend.h"
 #include "papper/sink.h"
 
 namespace papper
