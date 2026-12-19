@@ -1,16 +1,15 @@
 #pragma once
 
 #include <concepts>
-#include <iostream>
 #include <memory>
 #include <mutex>
 #include <string_view>
 
-#include "color.h"
-#include "diagnostics.h"
-#include "level.h"
-#include "pattern.h"
-#include "sink.h"
+#include "papper/color.h"
+#include "papper/detail/diagnostics.h"
+#include "papper/detail/pattern.h"
+#include "papper/level.h"
+#include "papper/sink.h"
 
 #define PAPPER_MAX_NUM_SINKS 64
 
@@ -18,8 +17,8 @@ namespace papper::detail
 {
 
 template <typename... SinkTs>
-    requires(std::derived_from<SinkTs, detail::Sink> && ...)
-inline uint64_t pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
+requires(std::derived_from<SinkTs, Sink>&&...) inline uint64_t
+    pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
 {
     uint64_t mask = 0;
     ((mask |= 1u << sinks->get_id()), ...);
@@ -42,9 +41,8 @@ class SinkStore
 
     // Can be called by any thread
     template <typename SinkT, typename... ConstructionArgs>
-        requires std::derived_from<SinkT, Sink>
-    std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
-                                              ConstructionArgs... args)
+    requires std::derived_from<SinkT, Sink> std::shared_ptr<SinkT>
+    get_or_create_sink(std::string_view name, ConstructionArgs... args)
     {
         std::lock_guard<std::mutex> guard{ _modify_lock };
 
@@ -93,7 +91,7 @@ class SinkStore
                                            _colors_enabled_default);
 
         std::string reason = "";
-        if (!new_sink->is_valid(reason))
+        if (!((Sink*)(new_sink.get()))->is_valid(reason))
         {
             diagnostics::report(DiagnosticLevel::Error,
                                 "Failed to create sink '%.*s' because it "
@@ -222,8 +220,7 @@ class SinkStore
         // Set defaults
         _pattern_default = std::make_unique<PatternFormatter<
             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-            "{file}:{line} "
-            "{color:level}{tags}{message}{color:reset}">>();
+            "{file}:{line} {tags}{message}{color:reset}"> >();
         _colors_default = ColorConfig{};
         _colors_enabled_default = true;
     };

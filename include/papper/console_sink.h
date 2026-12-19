@@ -5,10 +5,10 @@
 #include <cstring>
 #include <unistd.h>
 
-#include "platform.h"
-#include "sink.h"
+#include "papper/detail/platform.h"
+#include "papper/sink.h"
 
-namespace papper::detail
+namespace papper
 {
 
 class ConsoleSink final : public Sink
@@ -30,8 +30,8 @@ class ConsoleSink final : public Sink
 
     void write(const LogEventData& event) override
     {
-        format_log_event(
-            event, _buffer, _colors_enabled && _sink_supports_colors);
+        format_log_event_to(
+            _buffer, event, _colors_enabled && _sink_supports_colors);
         _buffer.push_back('\n');
         flush();
     }

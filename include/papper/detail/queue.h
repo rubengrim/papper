@@ -3,12 +3,11 @@
 #include <atomic>
 #include <bit>
 #include <cstddef>
-#include <cstdint>
 #include <cstring>
 #include <new>
 
-#include "globals.h"
-#include "platform.h"
+#include "papper/detail/globals.h"
+#include "papper/detail/platform.h"
 
 #if defined(PAPPER_X86)
 #include <immintrin.h>

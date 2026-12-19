@@ -17,18 +17,18 @@
 #include <fmt/compile.h>
 #include <fmt/format.h>
 
-#include "codec.h"
-#include "console_sink.h"
-#include "control_events.h"
-#include "diagnostics.h"
-#include "globals.h"
-#include "level.h"
-#include "pattern.h"
-#include "queue.h"
-#include "sink_store.h"
-#include "static_ref.h"
-#include "tag.h"
-#include "time.h"
+#include "papper/codec.h"
+#include "papper/console_sink.h"
+#include "papper/detail/control_event.h"
+#include "papper/detail/diagnostics.h"
+#include "papper/detail/event.h"
+#include "papper/detail/queue.h"
+#include "papper/detail/sink_store.h"
+#include "papper/detail/static_ref.h"
+#include "papper/detail/time.h"
+#include "papper/log_event.h"
+#include "papper/sink.h"
+#include "papper/tag.h"
 
 #if defined(PAPPER_LINUX)
 #ifndef _GNU_SOURCE
@@ -40,58 +40,6 @@
 
 namespace papper::detail
 {
-
-struct CallSiteStaticData
-{
-    LogLevel level;
-    TagBundle tags;
-    void (*decoding_fn)(std::string&, const std::byte*&);
-    std::source_location location;
-};
-
-struct LogEventHeader
-{
-    const CallSiteStaticData* static_data;
-    uint64_t timestamp;
-    size_t payload_size;
-};
-
-// Check that the header isn't padded, since it's encoded field by field into
-// the buffer, but decoded as a whole
-static_assert(sizeof(LogEventHeader)
-              == sizeof(CallSiteStaticData*) + sizeof(uint64_t)
-                     + sizeof(size_t));
-
-template <>
-struct Codec<LogEventHeader>
-{
-    using DecodedT = LogEventHeader;
-
-    static size_t encoded_size(const LogEventHeader&)
-    {
-        return sizeof(LogEventHeader);
-    }
-
-    // LogEventHeader is always encoded element by element for performance
-    // reasons, so this function is never called
-    static void encode(std::byte*& buffer, const LogEventHeader& arg,
-                       const size_t size)
-    {
-        std::memcpy(buffer, &arg, size);
-        buffer += size;
-    }
-
-    static void decode(const std::byte*& buffer, DecodedT& arg)
-    {
-        std::memcpy(&arg, buffer, sizeof(LogEventHeader));
-        buffer += sizeof(LogEventHeader);
-    }
-};
-
-// Encoded size of a control event in the thread queue
-inline constexpr size_t control_event_encoded_size
-    = sizeof(LogEventHeader) + sizeof(ControlEventType) + sizeof(ControlEvent)
-      + sizeof(std::atomic<ThreadControlEventStatus>*);
 
 // Called when initializing the thread queues
 // A queue must at the very least be able to hold a single control
@@ -445,7 +393,7 @@ class Backend
         Codec<ControlEvent>::decode(buffer, event);
 
         std::atomic<ThreadControlEventStatus>* ctrl_event_status;
-        Codec<StaticDataRef<std::atomic<ThreadControlEventStatus>>>::decode(
+        Codec<StaticDataRef<std::atomic<ThreadControlEventStatus> > >::decode(
             buffer, ctrl_event_status);
 
         // Try to set the state to Processing via a CAS, which will let the
@@ -521,8 +469,8 @@ class Backend
     size_t read_and_process_single_event(const std::byte* buffer,
                                          ThreadContext* context)
     {
-        LogEventHeader header;
-        Codec<LogEventHeader>::decode(buffer, header);
+        EventHeader header;
+        Codec<EventHeader>::decode(buffer, header);
 
         // nullptr means the event is a control event
         if (header.static_data == nullptr) [[unlikely]]
@@ -532,7 +480,7 @@ class Backend
         }
 
         const size_t total_event_size
-            = sizeof(LogEventHeader) + header.payload_size;
+            = sizeof(EventHeader) + header.payload_size;
 
         _log_message_formatting_buffer.clear();
         header.static_data->decoding_fn(_log_message_formatting_buffer,
@@ -540,7 +488,7 @@ class Backend
 
         LogEventData event_data = {
             .level = header.static_data->level,
-            .tag_names = header.static_data->tags.display_name_sv(),
+            .tags = &header.static_data->tags,
             .thread_name = context->get_name(),
             .timestamp
             = _clock.timestamp_to_local_system_time(header.timestamp),
@@ -595,7 +543,7 @@ class Backend
         bool processed_events = false;
 
         // Read from the queue copies round-robin until they are all empty
-        bool processed_events_this_iter = false;
+        bool processed_events_this_iter;
         do
         {
             processed_events_this_iter = false;
@@ -771,14 +719,20 @@ class Backend
                 }
             };
 
-            // Main backend loop:
-            // 1. Check if the clock should be recalibrated
-            // 2. Process every event currently in each thread queue
-            // 3. Sleep for some duration
             while (get_backend_state() == State::Running)
             {
                 poll_clock_resync();
-                poll_threads();
+                bool processed_events = poll_threads();
+
+                // If the queues had no events, flush all sinks
+                if (!processed_events)
+                {
+                    for (auto& s : _active_sinks)
+                    {
+                        s->flush();
+                    }
+                }
+
                 std::this_thread::sleep_for(_sleep_duration);
             }
         });
@@ -791,7 +745,7 @@ class Backend
     std::atomic<ThreadContextNode*> _head = nullptr;
     // A 1 at bit i of the mask means that sink with id i is active
     uint64_t _active_sinks_mask;
-    std::vector<std::shared_ptr<Sink>> _active_sinks;
+    std::vector<std::shared_ptr<Sink> > _active_sinks;
     Clock _clock;
     std::string _log_message_formatting_buffer;
     std::chrono::system_clock::duration _sleep_duration
@@ -926,7 +880,7 @@ inline ControlEventResult push_control_event(const ControlEventType type,
         = context->get_ctrl_event_status();
     status->store(ThreadControlEventStatus::InQueue,
                   std::memory_order_release);
-    Codec<StaticDataRef<std::atomic<ThreadControlEventStatus>>>::encode(
+    Codec<StaticDataRef<std::atomic<ThreadControlEventStatus> > >::encode(
         buffer, StaticDataRef(status), sizeof(void*));
 
     q.commit_write(write.new_write_pos);
@@ -1011,10 +965,10 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     {
         total_args_size
             = (push_to_store(
-                   Codec<std::remove_cvref_t<Args>>::encoded_size(args))
+                   Codec<std::remove_cvref_t<Args> >::encoded_size(args))
                + ...);
     }
-    size_t header_plus_args_size = total_args_size + sizeof(LogEventHeader);
+    size_t header_plus_args_size = total_args_size + sizeof(EventHeader);
 
     // TODO: If the cpu doesn't have invariant tsc, we have to fall back to
     // chrono, so must figure out how to handle that
@@ -1063,7 +1017,7 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
         }
     }
 
-    Codec<StaticDataRef<const CallSiteStaticData>>::encode(
+    Codec<StaticDataRef<const CallSiteStaticData> >::encode(
         buffer, StaticDataRef(static_event_data), sizeof(CallSiteStaticData*));
     Codec<uint64_t>::encode(buffer, timestamp, sizeof(uint64_t));
     Codec<size_t>::encode(buffer, total_args_size, sizeof(size_t));
@@ -1072,7 +1026,7 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     auto encode_arg = [&buffer, &size_store, &size_store_idx]<typename ArgT>(
                           const ArgT& arg) {
         const size_t size = size_store[size_store_idx++];
-        Codec<std::remove_cvref_t<ArgT>>::encode(buffer, arg, size);
+        Codec<std::remove_cvref_t<ArgT> >::encode(buffer, arg, size);
     };
     (encode_arg(args), ...);
 
@@ -1129,7 +1083,7 @@ template <bool HasTags, typename CompileFmtStr, typename First,
 auto get_decoding_fn(CompileFmtStr, First&&, Rest&&...) -> std::conditional_t<
     HasTags, DecodingFunction<CompileFmtStr, std::remove_cvref_t<Rest>...>,
     DecodingFunction<CompileFmtStr, std::remove_cvref_t<First>,
-                     std::remove_cvref_t<Rest>...>>;
+                     std::remove_cvref_t<Rest>...> >;
 
 // Specialization for log calls with no tags and no format args, only a format
 // string

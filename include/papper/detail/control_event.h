@@ -1,12 +1,14 @@
 #pragma once
 
-#include <cstdlib>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 
-#include "codec.h"
+#include "papper/codec.h"
+#include "papper/detail/event.h"
 
 namespace papper::detail
 {
-
 // Control events are sent through the thread queues like normal log events,
 // then the backend reads them and performs a change to the logger config based
 // on the event For example, a Sink control event tells the backend to
@@ -115,7 +117,7 @@ struct BackendSleepDurationEventData
 
 // Instructs the backend to call cb(arg1, arg2, arg3)
 // The backend will always pass all three arguments to the function, but some
-// can be nullptr if they are not needed by the cb function
+// can be nullptr if they are not used by the cb function
 struct CallbackEventData
 {
     void (*cb)(void*, void*, void*);
@@ -127,10 +129,6 @@ struct CallbackEventData
 union ControlEvent
 {
     SinkEventData sink;
-    // FlushBehaviourEvent flush_behaviour;
-    // PatternEvent pattern;
-    // ColorsEvent colors;
-    // ColorEnabledEvent colors_enabled;
     SetThreadNameData set_thread_name;
     CPUAffinityEventData cpu_affinity;
     BackendSleepDurationEventData sleep_duration;
@@ -139,14 +137,25 @@ union ControlEvent
 
 static_assert(std::is_trivially_copyable_v<ControlEvent>,
               "ControlEvent must be trivially copyable");
-// Enable the codec that encodes with a simple memcpy for the ControlEvent
-// type, since all its members are trivially copyable
-template <>
-inline constexpr bool enable_simple_codec<ControlEvent> = true;
+
+// Encoded size of a control event in the thread queue
+inline constexpr size_t control_event_encoded_size
+    = sizeof(EventHeader) + sizeof(ControlEventType) + sizeof(ControlEvent)
+      + sizeof(std::atomic<ThreadControlEventStatus>*);
 
 // Defined in core.h but declared here so that headers core.h depends on can
 // push control events without including core.h
 inline ControlEventResult push_control_event(ControlEventType type,
                                              const ControlEvent& event);
+
+}
+
+namespace papper
+{
+
+// Enable the codec that encodes with a simple memcpy for the ControlEvent
+// type, since all its members are trivially copyable
+template <>
+inline constexpr bool enable_simple_codec<detail::ControlEvent> = true;
 
 }

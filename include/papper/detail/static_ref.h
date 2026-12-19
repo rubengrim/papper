@@ -1,6 +1,6 @@
 #pragma once
 
-#include "codec.h"
+#include "papper/codec.h"
 
 namespace papper::detail
 {
@@ -32,19 +32,24 @@ class StaticDataRef
 StaticDataRef(const std::string& str) -> StaticDataRef<const char>;
 StaticDataRef(std::string_view str) -> StaticDataRef<const char>;
 
+}
+
+namespace papper
+{
+
 template <typename T>
-struct Codec<StaticDataRef<T>>
+struct Codec<detail::StaticDataRef<T> >
 {
     // Always decoded into a pointer to the type the reference holds
     using DecodedT = T*;
 
-    static size_t encoded_size(const StaticDataRef<T>&)
+    static size_t encoded_size(const detail::StaticDataRef<T>&)
     {
         return sizeof(T*);
     }
 
-    static void encode(std::byte*& buffer, const StaticDataRef<T>& value,
-                       const size_t)
+    static void encode(std::byte*& buffer,
+                       const detail::StaticDataRef<T>& value, const size_t)
     {
         T* ptr = value.get();
         std::memcpy(buffer, &ptr, sizeof(T*));

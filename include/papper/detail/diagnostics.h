@@ -4,7 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 
-namespace papper // In outer namespace because these are user facing
+namespace papper
 {
 
 enum class DiagnosticLevel
@@ -37,7 +37,8 @@ inline std::atomic<DiagnosticHandler> diagnostic_handler
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 3)))
 #endif
-inline void report(DiagnosticLevel level, const char* fmt_str, ...) noexcept
+inline void
+report(DiagnosticLevel level, const char* fmt_str, ...) noexcept
 {
 #ifndef PAPPER_DISABLE_DIAGNOSTICS
     char message[512];

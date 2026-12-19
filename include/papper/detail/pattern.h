@@ -14,24 +14,13 @@
 #include <fmt/compile.h>
 #include <fmt/format.h>
 
-#include "color.h"
-#include "level.h"
-#include "static_string.h"
+#include "papper/color.h"
+#include "papper/detail/static_string.h"
+#include "papper/level.h"
+#include "papper/log_event.h"
 
 namespace papper::detail
 {
-
-struct LogEventData
-{
-    LogLevel level;
-    std::string_view tag_names;
-    std::string_view thread_name;
-    std::chrono::sys_time<std::chrono::nanoseconds> timestamp;
-    std::string_view filename;
-    std::string_view function_name;
-    uint32_t linenumber;
-    std::string_view message;
-};
 
 enum class PatternFieldType
 {
@@ -773,13 +762,13 @@ inline std::string_view get_level_color(const ColorConfig& colors,
 // adds a reference to the returned type, so pattern fields aren't
 // actually copied
 template <PatternField Field>
-constexpr decltype(auto) get_field(const LogEventData& data,
-                                   const ColorConfig& colors)
+constexpr decltype(auto)
+    get_field(const LogEventData& data, const ColorConfig& colors)
 {
     if constexpr (Field.type == PatternFieldType::Level)
         return (level_to_name<Field>(data.level));
     else if constexpr (Field.type == PatternFieldType::Tags)
-        return (data.tag_names);
+        return (data.tags->display_name_sv());
     else if constexpr (Field.type == PatternFieldType::Color)
         return (get_level_color(colors, data.level));
     else if constexpr (Field.type == PatternFieldType::Date)
@@ -808,7 +797,8 @@ class PatternFormatterBase
     virtual ~PatternFormatterBase() = default;
 
     virtual void format(const LogEventData& data, std::string& out,
-                        const ColorConfig& colors) const = 0;
+                        const ColorConfig& colors) const
+        = 0;
 
     virtual void format(const LogEventData& data, std::string& out) const = 0;
 
@@ -842,7 +832,7 @@ class PatternFormatter : public PatternFormatterBase
     std::unique_ptr<PatternFormatterBase> clone() const override
     {
         return std::make_unique<
-            PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>(*this);
+            PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen> >(*this);
     }
 
   private:

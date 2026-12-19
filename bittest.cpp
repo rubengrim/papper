@@ -1,19 +1,13 @@
 
 #include <cstdint>
 #include <iostream>
+#include <string>
 
 int main()
 {
-    uint64_t mask = 0;
-    mask |= 1u << 1;
-    mask |= 1u << 3;
-    mask |= 1u << 7;
-    for (int k = 0; k < 64; k++)
-    {
-        bool is_active = (mask >> k) & 1u;
-        if (is_active)
-        {
-            std::cout << k << std::endl;
-        }
-    }
+    std::string s = "";
+    std::cout << s.size() << std::endl;
+    s.reserve(10);
+    s.push_back('a');
+    std::cout << s.size() << std::endl;
 }

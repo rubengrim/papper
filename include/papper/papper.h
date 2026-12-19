@@ -4,35 +4,37 @@
 
 #include <memory>
 
-#include "detail/core.h"
-#include "detail/sink.h"
-#include "detail/sink_store.h"
+#include "papper/detail/core.h"
+#include "papper/sink.h"
 
 namespace papper
 {
 
 template <typename SinkT, typename... ConstructionArgs>
-    requires std::derived_from<SinkT, detail::Sink>
-std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
-                                          ConstructionArgs... args)
+requires std::derived_from<SinkT, Sink> std::shared_ptr<SinkT>
+get_or_create_sink(std::string_view name, ConstructionArgs... args)
 {
     return detail::SinkStore::get_or_create_instance()
         .get_or_create_sink<SinkT>(name, args...);
 }
 
+inline auto get_default_sink()
+{
+    return papper::get_or_create_sink<ConsoleSink>("papper_default_sink");
+}
+
 template <typename... SinkTs>
-    requires(std::derived_from<SinkTs, detail::Sink> && ...)
-inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
+requires(std::derived_from<SinkTs, Sink>&&...) inline void set_sinks(
+    std::shared_ptr<SinkTs>... sinks)
 {
     bool found_null_sink = false;
 
-    auto check_if_null
-        = [&found_null_sink](std::shared_ptr<detail::Sink> sink) {
-              if (sink == nullptr)
-              {
-                  found_null_sink = true;
-              }
-          };
+    auto check_if_null = [&found_null_sink](std::shared_ptr<Sink> sink) {
+        if (sink == nullptr)
+        {
+            found_null_sink = true;
+        }
+    };
 
     (check_if_null(sinks), ...);
 
@@ -51,7 +53,7 @@ inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
     detail::push_control_event(detail::ControlEventType::SetSinks, event);
 }
 
-inline void register_sink(std::shared_ptr<detail::Sink> sink)
+inline void register_sink(std::shared_ptr<Sink> sink)
 {
     if (sink == nullptr)
     {
@@ -67,7 +69,7 @@ inline void register_sink(std::shared_ptr<detail::Sink> sink)
     detail::push_control_event(detail::ControlEventType::RegisterSink, event);
 }
 
-inline void unregister_sink(std::shared_ptr<detail::Sink> sink)
+inline void unregister_sink(std::shared_ptr<Sink> sink)
 {
     if (sink == nullptr)
     {
@@ -98,7 +100,7 @@ auto set_pattern()
 {
     detail::SinkStore::get_or_create_instance().set_pattern_for_all_sinks(
         std::make_unique<
-            detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>());
+            detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen> >());
 }
 
 // Sets colors for all sinks

@@ -6,7 +6,6 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
 
 namespace papper::detail
 {
@@ -43,12 +42,17 @@ inline size_t get_str_len_bounded(const char* str, const uint32_t max_length)
 template <typename T>
 inline constexpr bool is_duration_v = false;
 template <typename R, typename P>
-inline constexpr bool is_duration_v<std::chrono::duration<R, P>> = true;
+inline constexpr bool is_duration_v<std::chrono::duration<R, P> > = true;
 
 template <typename T>
 inline constexpr bool is_time_point_v = false;
 template <typename C, typename D>
-inline constexpr bool is_time_point_v<std::chrono::time_point<C, D>> = true;
+inline constexpr bool is_time_point_v<std::chrono::time_point<C, D> > = true;
+
+}
+
+namespace papper
+{
 
 template <typename T>
 inline constexpr bool enable_simple_codec = false;
@@ -60,8 +64,8 @@ inline constexpr bool enable_simple_codec = false;
 template <typename T>
 concept CanUseSimpleEncoding
     = (std::is_arithmetic_v<T> || std::is_enum_v<T> || std::same_as<T, void*>
-       || std::same_as<T, const void*> || is_duration_v<T>
-       || is_time_point_v<T> || enable_simple_codec<T>)
+       || std::same_as<T, const void*> || detail::is_duration_v<T>
+       || detail::is_time_point_v<T> || enable_simple_codec<T>)
       && std::is_trivially_copyable_v<T>;
 
 /*
@@ -98,8 +102,8 @@ struct Codec
  * C-string
  */
 template <typename ArgT>
-    requires std::is_same_v<ArgT, const char*> || std::is_same_v<ArgT, char*>
-struct Codec<ArgT>
+    requires std::is_same_v<ArgT, const char*>
+    || std::is_same_v<ArgT, char*> struct Codec<ArgT>
 {
     using DecodedT = std::string_view;
 
@@ -126,7 +130,7 @@ struct Codec<ArgT>
     static void decode(const std::byte*& buffer, DecodedT& value)
     {
         const char* str = reinterpret_cast<const char*>(buffer);
-        const size_t len = get_str_len(str) + 1;
+        const size_t len = detail::get_str_len(str) + 1;
         buffer += len;
         value = std::string_view{ str, len - 1 };
     }
@@ -136,10 +140,8 @@ struct Codec<ArgT>
  * char[N]
  */
 template <typename ArgT>
-    requires std::is_array_v<ArgT>
-             && std::is_same_v<std::remove_cvref_t<std::remove_extent_t<ArgT>>,
-                               char>
-struct Codec<ArgT>
+requires std::is_array_v<ArgT>&& std::is_same_v<
+    std::remove_cvref_t<std::remove_extent_t<ArgT> >, char> struct Codec<ArgT>
 {
     constexpr static size_t N = std::extent_v<ArgT>;
 
@@ -172,7 +174,7 @@ struct Codec<ArgT>
     static void decode(const std::byte*& buffer, DecodedT& value)
     {
         const char* str = reinterpret_cast<const char*>(buffer);
-        const size_t len = get_str_len_bounded(str, N) + 1;
+        const size_t len = detail::get_str_len_bounded(str, N) + 1;
         buffer += len;
         value = std::string_view{ str, len - 1 };
     }
@@ -183,8 +185,8 @@ struct Codec<ArgT>
  */
 template <typename ArgT>
     requires std::is_same_v<std::remove_cv_t<ArgT>, std::string>
-             || std::is_same_v<std::remove_cv_t<ArgT>, std::string_view>
-struct Codec<ArgT>
+    || std::is_same_v<std::remove_cv_t<ArgT>,
+                      std::string_view> struct Codec<ArgT>
 {
     using DecodedT = std::string_view;
 
