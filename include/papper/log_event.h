@@ -11,8 +11,7 @@ namespace papper
 struct LogEventData
 {
     LogLevel level;
-    // TODO: Make into unique_ptr
-    const TagBundle* tags;
+    const Tags& tags;
     std::string_view thread_name;
     std::chrono::sys_time<std::chrono::nanoseconds> timestamp;
     std::string_view filename;

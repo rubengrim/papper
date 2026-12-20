@@ -12,7 +12,7 @@ namespace papper::detail
 struct CallSiteStaticData
 {
     LogLevel level;
-    TagBundle tags;
+    Tags tags;
     void (*decoding_fn)(std::string&, const std::byte*&);
     std::source_location location;
 };

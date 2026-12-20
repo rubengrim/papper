@@ -2,11 +2,13 @@
 
 #include <fmt/format.h>
 
+#include <functional>
+
 #include "papper/color.h"
+#include "papper/detail/filter_core.h"
 #include "papper/detail/pattern.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
-#include "papper/tag.h"
 #include "papper/util.h"
 
 namespace papper::detail
@@ -37,29 +39,42 @@ class Sink
 
     void set_min_level(LogLevel level)
     {
-        LogLevel* level_ptr = new LogLevel{ level };
-
         run_on_backend(
             [](void* self, void* level, void*) {
                 ((Sink*)self)->_min_level = *(LogLevel*)level;
             },
             this,
-            level_ptr,
+            &level,
             nullptr);
-
-        // The callback copies so we can delete the memory
-        delete level_ptr;
     }
 
-    void set_tag_filter(bool (*filter_fn)(const TagBundle&))
+    void set_filter(detail::FilterFn filter_fn)
     {
         run_on_backend(
             [](void* self, void* fn, void*) {
-                ((Sink*)self)->_tag_filter_fn = (bool (*)(const TagBundle&))fn;
+                ((Sink*)self)->_filter_fn = std::move(*(detail::FilterFn*)fn);
             },
             this,
-            (void*)filter_fn,
+            &filter_fn,
             nullptr);
+    }
+
+    template <detail::FilterExpression Expr>
+    void set_filter(Expr filter_expr)
+    {
+        set_filter([filter_expr](const LogEventData& event) {
+            return filter_expr.evaluate(event);
+        });
+    }
+
+    void clear_filter()
+    {
+        run_on_backend([](void* self,
+                          void*,
+                          void*) { ((Sink*)self)->_filter_fn = nullptr; },
+                       this,
+                       nullptr,
+                       nullptr);
     }
 
     template <detail::StaticString PatternStr, size_t MaxFields = 16,
@@ -74,18 +89,13 @@ class Sink
 
     void set_colors(const ColorConfig& colors)
     {
-        ColorConfig* colors_ptr = new ColorConfig{ colors };
-
         run_on_backend(
             [](void* self, void* colors, void*) {
                 ((Sink*)self)->_colors = *(ColorConfig*)colors;
             },
             this,
-            colors_ptr,
+            (void*)&colors,
             nullptr);
-
-        // The callback copies so we can delete the memory
-        delete colors_ptr;
     }
 
     void enable_colors()
@@ -136,7 +146,7 @@ class Sink
     }
 
   protected:
-    /* Helpers to be used in write() */
+    /* Helpers to be used in write(): */
 
     void format_log_event_to(std::string& dest, const LogEventData& event,
                              const bool format_with_colors)
@@ -153,14 +163,15 @@ class Sink
 
   private:
     /* Called internally by papper, can not be accessed or overridden by
-     * derived sink classes */
+     * derived sink classes: */
 
-    // Applies level and tag filters and calles write()
-    // This should be the only entry point for a message into a sink and is
-    // called by the backend
+    // Applies filters and calls write()
+    // This is meant to be the only entry point for a message into a sink and
+    // is called by the backend
     void try_write(const LogEventData& message)
     {
-        if (message.level >= _min_level && _tag_filter_fn(*message.tags))
+        if (message.level >= _min_level
+            && (_filter_fn == nullptr || _filter_fn(message)))
         {
             write(message);
         }
@@ -169,12 +180,13 @@ class Sink
     // Must be called by SinkStore after this sink has been constructed to set
     // defaults
     void init_common_sink_members(
-        const uint32_t id, LogLevel min_level,
+        const uint32_t id, LogLevel min_level, detail::FilterFn filter_fn,
         std::unique_ptr<detail::PatternFormatterBase> pattern,
         const ColorConfig& colors, bool colors_enabled)
     {
         _id = id;
         _min_level = min_level;
+        _filter_fn = filter_fn;
         _pattern_formatter = std::move(pattern);
         _colors = colors;
         _colors_enabled = colors_enabled;
@@ -198,23 +210,21 @@ class Sink
             },
             this,
             formatter_raw,
-            nullptr
-
-        );
+            nullptr);
 
         if (result == detail::ControlEventResult::NotProcessed)
         {
-            // Callback never ran so we need to delete the formatter
+            // Callback never ran so the backend never took ownership of the
+            // formatter and we need to delete it
             delete formatter_raw;
         }
     }
 
   protected:
-    // These are initialized in init() by SinkStore
+    // These are initialized by SinkStore via init_common_sink_members()
     uint32_t _id;
     LogLevel _min_level;
-    bool (*_tag_filter_fn)(const TagBundle&)
-        = [](const TagBundle&) { return true; };
+    detail::FilterFn _filter_fn;
     std::unique_ptr<detail::PatternFormatterBase> _pattern_formatter;
     ColorConfig _colors;
     bool _colors_enabled;

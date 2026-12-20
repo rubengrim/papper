@@ -507,20 +507,19 @@ template <bool HasTags, typename CompileFmtStr>
 auto get_decoding_fn(CompileFmtStr) -> DecodingFunction<CompileFmtStr>;
 
 template <typename T>
-constexpr bool is_tags_v
-    = std::is_same_v<std::remove_cvref_t<T>, Tag>
-      || std::is_same_v<std::remove_cvref_t<T>, TagBundle>;
+constexpr bool is_tags_v = std::is_same_v<std::remove_cvref_t<T>, Tag>
+                           || std::is_same_v<std::remove_cvref_t<T>, Tags>;
 
 template <bool ArgIsTags, typename ArgF>
-consteval TagBundle get_tag_bundle(ArgF arg)
+consteval Tags get_tag_bundle(ArgF arg)
 {
     if constexpr (ArgIsTags)
     {
-        return TagBundle{ arg() };
+        return Tags{ arg() };
     }
     else
     {
-        return TagBundle{};
+        return Tags{};
     }
 }
 
@@ -546,7 +545,7 @@ consteval TagBundle get_tag_bundle(ArgF arg)
     {                                                                         \
         static constexpr bool is_tags                                         \
             = papper::detail::is_tags_v<decltype(tags_or_fmt_str)>;           \
-        static constexpr papper::TagBundle tags                               \
+        static constexpr papper::Tags tags                                    \
             = papper::detail::get_tag_bundle<is_tags>(                        \
                 [&]() -> decltype(auto) { return (tags_or_fmt_str); });       \
         static constexpr std::string_view fmt_str                             \

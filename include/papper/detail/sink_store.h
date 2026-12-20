@@ -7,8 +7,10 @@
 
 #include "papper/color.h"
 #include "papper/detail/diagnostics.h"
+#include "papper/detail/filter_core.h"
 #include "papper/detail/pattern.h"
 #include "papper/level.h"
+#include "papper/log_event.h"
 #include "papper/sink.h"
 
 #define PAPPER_MAX_NUM_SINKS 64
@@ -86,6 +88,7 @@ class SinkStore
         const uint32_t new_sink_id = n_sinks;
         new_sink->init_common_sink_members(new_sink_id,
                                            _min_level_default,
+                                           _filter_fn_default,
                                            _pattern_default->clone(),
                                            _colors_default,
                                            _colors_enabled_default);
@@ -128,6 +131,24 @@ class SinkStore
         update_default_and_apply_to_all_sinks(
             [&] { _min_level_default = level; },
             [&](Sink& sink) { sink.set_min_level(level); });
+    }
+
+    // Sets the filter function for all sinks and also the default for sinks
+    // created in the future
+    void set_filter_for_all_sinks(detail::FilterFn filter_fn)
+    {
+        update_default_and_apply_to_all_sinks(
+            [&] { _filter_fn_default = filter_fn; },
+            [&](Sink& sink) { sink.set_filter(filter_fn); });
+    }
+
+    // Sets the filter function for all sinks and also the default for sinks
+    // created in the future
+    void clear_filter_for_all_sinks()
+    {
+        update_default_and_apply_to_all_sinks(
+            [&] { _filter_fn_default = nullptr; },
+            [&](Sink& sink) { sink.set_filter(nullptr); });
     }
 
     // Sets the pattern formatter for all sinks and also the default for sinks
@@ -218,6 +239,9 @@ class SinkStore
     SinkStore()
     {
         // Set defaults
+        _min_level_default = LogLevel::Trace;
+        _filter_fn_default
+            = nullptr; // null means all events pass through the filter
         _pattern_default = std::make_unique<PatternFormatter<
             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
             "{file}:{line} {tags}{message}{color:reset}"> >();
@@ -237,6 +261,7 @@ class SinkStore
     std::shared_ptr<Sink> _sinks[PAPPER_MAX_NUM_SINKS];
 
     LogLevel _min_level_default;
+    detail::FilterFn _filter_fn_default;
     std::unique_ptr<PatternFormatterBase> _pattern_default;
     ColorConfig _colors_default;
     bool _colors_enabled_default;

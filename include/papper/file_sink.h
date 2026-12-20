@@ -55,8 +55,6 @@ class FileSink final : public Sink
 
     void set_flush_buffer_size(const size_t size)
     {
-        size_t* size_ptr = new size_t{ size };
-
         run_on_backend(
             [](void* self, void* size_ptr, void*) {
                 FileSink* self_t = (FileSink*)self;
@@ -65,7 +63,7 @@ class FileSink final : public Sink
                 self_t->_buffer_flush_size = size;
             },
             this,
-            size_ptr,
+            (void*)&size,
             nullptr);
     }
 

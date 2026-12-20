@@ -768,7 +768,7 @@ constexpr decltype(auto)
     if constexpr (Field.type == PatternFieldType::Level)
         return (level_to_name<Field>(data.level));
     else if constexpr (Field.type == PatternFieldType::Tags)
-        return (data.tags->display_name_sv());
+        return (data.tags.display_name_sv());
     else if constexpr (Field.type == PatternFieldType::Color)
         return (get_level_color(colors, data.level));
     else if constexpr (Field.type == PatternFieldType::Date)

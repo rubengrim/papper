@@ -93,6 +93,25 @@ inline void set_min_level(const LogLevel level)
         level);
 }
 
+inline void set_filter(detail::FilterFn filter_fn)
+{
+    detail::SinkStore::get_or_create_instance().set_filter_for_all_sinks(
+        filter_fn);
+}
+
+template <detail::FilterExpression Expr>
+inline void set_filter(Expr filter_expr)
+{
+    set_filter([filter_expr](const LogEventData& event) {
+        return filter_expr.evaluate(event);
+    });
+}
+
+inline void clear_filter()
+{
+    detail::SinkStore::get_or_create_instance().clear_filter_for_all_sinks();
+}
+
 // Sets the pattern for all sinks
 template <detail::StaticString PatternStr, size_t MaxFields = 16,
           size_t MaxFmtStrLen = 1000>

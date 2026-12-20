@@ -337,7 +337,7 @@ class Backend
 
         LogEventData event_data = {
             .level = header.static_data->level,
-            .tags = &header.static_data->tags,
+            .tags = header.static_data->tags,
             .thread_name = context->get_name(),
             .timestamp
             = _clock.timestamp_to_local_system_time(header.timestamp),
