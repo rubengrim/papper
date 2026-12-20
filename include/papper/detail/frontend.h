@@ -390,6 +390,7 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     // TODO: If the cpu doesn't have invariant tsc, we have to fall back to
     // chrono, so must figure out how to handle that
     const uint64_t timestamp = read_tsc();
+    // const uint64_t timestamp = 0;
 
     Queue::SingleEventWriteReservation write
         = q.reserve_write(header_plus_args_size);
@@ -542,6 +543,7 @@ consteval Tags get_tag_bundle(ArgF arg)
     }()
 
 #define PAPPER_LOG_IMPL(blocking, level, tags_or_fmt_str, ...)                \
+    do                                                                        \
     {                                                                         \
         static constexpr bool is_tags                                         \
             = papper::detail::is_tags_v<decltype(tags_or_fmt_str)>;           \
@@ -565,4 +567,4 @@ consteval Tags get_tag_bundle(ArgF arg)
         };                                                                    \
         papper::detail::resolve_args_and_push_event<is_tags, blocking>(       \
             static_data __VA_OPT__(, ) __VA_ARGS__);                          \
-    }
+    } while (0)

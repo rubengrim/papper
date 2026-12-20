@@ -268,8 +268,8 @@ inline void set_diagnostic_handler(DiagnosticHandler handler)
 #define PAPPER_FATAL_B(arg1, ...) \
     PAPPER_LOG_IMPL(true, papper::LogLevel::Fatal, arg1 __VA_OPT__(, ) __VA_ARGS__)
 #else
-#define PAPPER_ERROR(...) (void)0
-#define PAPPER_ERROR_B(...) (void)0
+#define PAPPER_FATAL(...) (void)0
+#define PAPPER_FATAL_B(...) (void)0
 #endif
 
 // clang-format on

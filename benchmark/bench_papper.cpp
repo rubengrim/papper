@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #include "bench.h"
+#include "papper/file_sink.h"
 #include "papper/papper.h"
 
 namespace
@@ -11,7 +12,7 @@ bench::Options options;
 bench::Clock::time_point throughput_start;
 
 // papper has no flush call, its backend only finishes writing all queued
-// messages and flushes the sink in its own atexit handler. This is
+// messages and flushes its sinks in its own atexit handler. This is
 // registered with atexit before the backend is created, so it runs after the
 // backend's handler, i.e. once everything has been written.
 void finish()
@@ -38,16 +39,17 @@ int main(int argc, char** argv)
     else if (options.mode == bench::Mode::Latency)
         papper::set_default_queue_size(512 * 1024);
 
-    PAPPER_SET_PATTERN("[{time:HMSus}] ({level}) ({file}:{line}) {message}");
-    papper::disable_colors();
-
-    if (papper::set_sink(options.log_file.c_str(), true) != 0)
+    auto sink = papper::get_or_create_sink<papper::FileSink>(
+        "bench", options.log_file, true);
+    if (sink == nullptr)
     {
-        std::perror("set_sink");
-        return 1;
+        // papper already reported why the file couldn't be opened. Skip
+        // finish(), nothing was logged
+        std::_Exit(1);
     }
-    papper::set_flush_behaviour({ .flush_mode = papper::FlushMode::BufferFull,
-                                  .buffer_size = 64 * 1024 });
+    sink->set_pattern<"[{time:HMSus}] ({level}) ({file}:{line}) {message}">();
+    sink->set_flush_buffer_size(64 * 1024);
+    papper::set_sinks(sink);
 
     if (options.backend_cpu >= 0
         && !papper::pin_backend_thread(options.backend_cpu))

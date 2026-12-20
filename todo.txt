@@ -3,7 +3,5 @@
 - Aliasing penalties in Codec? (check quill Codec.h)
 - Aggregate min sink levels (and tag filters) from all sinks into the backend to be able to filter messages out earlier 
 - No-RTTI
-- constinit in log macro statics
-
 
 (sudo cpupower frequency-set -g performance)

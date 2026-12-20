@@ -173,10 +173,13 @@ class Backend
 
         // If node is head, set head to node->next and delete node
         ThreadContextNode* expected = node;
+        // On failure, expected is loaded with acquire so that the nodes other
+        // threads pushed in the meantime (and their next pointers) are
+        // visible to the traversal below
         if (_head.compare_exchange_strong(expected,
                                           node->next,
-                                          std::memory_order_release,
-                                          std::memory_order_relaxed))
+                                          std::memory_order_acq_rel,
+                                          std::memory_order_acquire))
         {
             delete node->context;
             delete node;

@@ -13,8 +13,6 @@
 namespace papper
 {
 
-using namespace papper::detail;
-
 class FileSink final : public Sink
 {
   public:
@@ -27,7 +25,7 @@ class FileSink final : public Sink
         }
         else
         {
-            diagnostics::report(
+            detail::diagnostics::report(
                 DiagnosticLevel::Error,
                 "Failed to open file %s during FileSink construction: %s",
                 path.c_str(),
@@ -40,8 +38,9 @@ class FileSink final : public Sink
     {
         if (file == nullptr)
         {
-            diagnostics::report(DiagnosticLevel::Error,
-                                "Constructing FileSink with nullptr FILE*");
+            detail::diagnostics::report(
+                DiagnosticLevel::Error,
+                "Constructing FileSink with nullptr FILE*");
         }
 
         _file = file;
@@ -109,9 +108,9 @@ class FileSink final : public Sink
             int res = std::fclose(file);
             if (res != 0)
             {
-                diagnostics::report(DiagnosticLevel::Error,
-                                    "Failed to close file: %s",
-                                    std::strerror(errno));
+                detail::diagnostics::report(DiagnosticLevel::Error,
+                                            "Failed to close file: %s",
+                                            std::strerror(errno));
             }
         }
     }

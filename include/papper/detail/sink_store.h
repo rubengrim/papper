@@ -23,7 +23,7 @@ requires(std::derived_from<SinkTs, Sink>&&...) inline uint64_t
     pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
 {
     uint64_t mask = 0;
-    ((mask |= 1u << sinks->get_id()), ...);
+    ((mask |= uint64_t{ 1 } << sinks->get_id()), ...);
     return mask;
 }
 

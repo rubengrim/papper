@@ -109,7 +109,7 @@ template <typename ArgT>
 
     static size_t encoded_size(const ArgT& value)
     {
-        return get_str_len(value) + 1;
+        return detail::get_str_len(value) + 1;
     }
 
     static void encode(std::byte*& buffer, const ArgT& value,
@@ -151,7 +151,7 @@ requires std::is_array_v<ArgT>&& std::is_same_v<
     {
         // Add 1 because get_str_len_bounded() does not count the \0, even for
         // char arrays
-        return get_str_len_bounded(value, N) + 1;
+        return detail::get_str_len_bounded(value, N) + 1;
     }
 
     static void encode(std::byte*& buffer, const ArgT& value,
