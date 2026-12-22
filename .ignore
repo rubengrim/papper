@@ -1,3 +1,6 @@
 out/
 build/
 .DS_store/
+_deps/
+compile_commands.json
+

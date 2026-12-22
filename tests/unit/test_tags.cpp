@@ -5,7 +5,7 @@
 #include "papper/tag.h"
 
 using papper::Tag;
-using papper::Tags;
+using papper::TagSet;
 using papper::detail::fnv1a_hash;
 
 namespace
@@ -18,7 +18,7 @@ constexpr Tag unused{ "unused" };
 
 } // namespace
 
-TEST_SUITE("Tags")
+TEST_SUITE("TagSet")
 {
 
 TEST_CASE("fnv1a hash matches the reference values")
@@ -43,17 +43,17 @@ TEST_CASE("Tag holds its name and the hash of the name as id")
     static_assert(net2.id() == net.id());
 }
 
-TEST_CASE("default constructed Tags is empty")
+TEST_CASE("default constructed TagSet is empty")
 {
-    constexpr Tags empty{};
+    constexpr TagSet empty{};
     static_assert(empty.display_name_sv().empty());
     static_assert(!empty.contain(net));
     CHECK(empty.display_name_sv() == "");
 }
 
-TEST_CASE("Tags from a single tag")
+TEST_CASE("TagSet from a single tag")
 {
-    constexpr Tags tags{ net };
+    constexpr TagSet tags{ net };
     static_assert(tags.contain(net));
     static_assert(tags.contain(net.id()));
     static_assert(!tags.contain(db));
@@ -62,7 +62,7 @@ TEST_CASE("Tags from a single tag")
 
 TEST_CASE("combining tags with operator|")
 {
-    constexpr Tags tags = net | db | ui;
+    constexpr TagSet tags = net | db | ui;
 
     static_assert(tags.contain(net));
     static_assert(tags.contain(db));
@@ -72,22 +72,22 @@ TEST_CASE("combining tags with operator|")
     // Display name lists the tags in the order they were combined
     CHECK(tags.display_name_sv() == "#net #db #ui ");
 
-    constexpr Tags reversed = ui | db | net;
+    constexpr TagSet reversed = ui | db | net;
     CHECK(reversed.display_name_sv() == "#ui #db #net ");
 }
 
-TEST_CASE("combining Tags bundles")
+TEST_CASE("combining TagSet bundles")
 {
-    constexpr Tags a = net | db;
-    constexpr Tags b = ui | unused;
-    constexpr Tags all = a | b;
+    constexpr TagSet a = net | db;
+    constexpr TagSet b = ui | unused;
+    constexpr TagSet all = a | b;
 
     static_assert(all.contain(net) && all.contain(db) && all.contain(ui)
                   && all.contain(unused));
     CHECK(all.display_name_sv() == "#net #db #ui #unused ");
 
     // Combining with an empty bundle changes nothing
-    constexpr Tags with_empty = a | Tags{};
+    constexpr TagSet with_empty = a | TagSet{};
     CHECK(with_empty.display_name_sv() == "#net #db ");
     static_assert(with_empty.contain(net) && with_empty.contain(db));
 }
@@ -100,7 +100,7 @@ TEST_CASE("the maximum number of tags can be combined")
         t15{ "t15" };
 
     static_assert(PAPPER_MAX_TAGS_PER_EVENT == 16);
-    constexpr Tags tags = t0 | t1 | t2 | t3 | t4 | t5 | t6 | t7 | t8 | t9
+    constexpr TagSet tags = t0 | t1 | t2 | t3 | t4 | t5 | t6 | t7 | t8 | t9
                           | t10 | t11 | t12 | t13 | t14 | t15;
 
     static_assert(tags.contain(t0));
@@ -111,4 +111,4 @@ TEST_CASE("the maximum number of tags can be combined")
     CHECK(tags.display_name_sv().ends_with("#t14 #t15 "));
 }
 
-} // TEST_SUITE("Tags")
+} // TEST_SUITE("TagSet")

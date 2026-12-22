@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bitset>
 #include <concepts>
 #include <memory>
 #include <mutex>
@@ -10,20 +11,19 @@
 #include "papper/detail/filter_core.h"
 #include "papper/detail/pattern.h"
 #include "papper/level.h"
-#include "papper/log_event.h"
 #include "papper/sink.h"
-
-#define PAPPER_MAX_NUM_SINKS 64
 
 namespace papper::detail
 {
 
 template <typename... SinkTs>
-requires(std::derived_from<SinkTs, Sink>&&...) inline uint64_t
-    pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
+requires(std::derived_from<SinkTs, Sink>&&...) inline std::
+    bitset<PAPPER_MAX_NUM_SINKS> pack_sinks_into_id_mask(
+        std::shared_ptr<SinkTs>... sinks)
 {
-    uint64_t mask = 0;
-    ((mask |= uint64_t{ 1 } << sinks->get_id()), ...);
+    std::bitset<PAPPER_MAX_NUM_SINKS> mask = 0;
+    const std::bitset<PAPPER_MAX_NUM_SINKS> one{ 1 };
+    ((mask |= (one << sinks->get_id())), ...);
     return mask;
 }
 

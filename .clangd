@@ -1,6 +1,5 @@
 CompileFlags:
-  # Use database from example because papper is header only
-  CompilationDatabase: example/build
+  CompilationDatabase: build
   Add: [
     -Wall,
     -Wextra,

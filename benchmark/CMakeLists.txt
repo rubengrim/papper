@@ -7,7 +7,12 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_subdirectory(.. papper)
+# Only add papper when configured standalone. When the top-level
+# CMakeLists.txt adds this folder for its compile database, papper::papper
+# already exists
+if(NOT TARGET papper::papper)
+  add_subdirectory(.. papper)
+endif()
 
 # The libraries papper is compared against
 include(FetchContent)

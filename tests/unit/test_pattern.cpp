@@ -17,8 +17,8 @@ namespace
 
 constexpr Tag net{ "net" };
 constexpr Tag db{ "db" };
-constexpr Tags no_tags{};
-constexpr Tags net_db = net | db;
+constexpr TagSet no_tags{};
+constexpr TagSet net_db = net | db;
 
 // 2026-11-22 16:08:09.796341126
 std::chrono::sys_time<std::chrono::nanoseconds> make_time(int sec = 9,
@@ -31,7 +31,7 @@ std::chrono::sys_time<std::chrono::nanoseconds> make_time(int sec = 9,
 }
 
 LogEventData make_event(LogLevel level = LogLevel::Info,
-                        const Tags& tags = net_db,
+                        const TagSet& tags = net_db,
                         std::chrono::sys_time<std::chrono::nanoseconds> time
                         = make_time())
 {

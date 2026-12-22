@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <string_view>
 #include <sys/types.h>
 #include <thread>
+#include <unordered_map>
 
 #include "papper/codec.h"
 #include "papper/console_sink.h"
@@ -18,12 +20,14 @@
 #include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
 #include "papper/detail/frontend.h"
+#include "papper/detail/globals.h"
 #include "papper/detail/queue.h"
 #include "papper/detail/sink_store.h"
 #include "papper/detail/static_ref.h"
 #include "papper/detail/time.h"
 #include "papper/log_event.h"
 #include "papper/sink.h"
+#include "papper/tag.h"
 
 #if defined(PAPPER_LINUX)
 #ifndef _GNU_SOURCE
@@ -269,18 +273,27 @@ class Backend
         switch (type)
         {
         case ControlEventType::SetSinks: {
-            _active_sinks_mask = event.sink.sink_id_mask;
+            _active_sinks_mask = *event.sink.sink_id_mask;
             rebuild_active_sink_list();
             break;
         }
         case ControlEventType::RegisterSink: {
-            _active_sinks_mask |= event.sink.sink_id_mask;
+            _active_sinks_mask |= *event.sink.sink_id_mask;
             rebuild_active_sink_list();
             break;
         }
         case ControlEventType::UnregisterSink: {
-            _active_sinks_mask &= ~event.sink.sink_id_mask;
+            _active_sinks_mask &= ~(*event.sink.sink_id_mask);
             rebuild_active_sink_list();
+            break;
+        }
+        case ControlEventType::SetTagExclusivity: {
+            _exclusive_tags[event.tag_exclusivity.tag_id]
+                = *event.tag_exclusivity.sink_id_mask;
+            break;
+        }
+        case ControlEventType::ClearTagExclusivity: {
+            _exclusive_tags.erase(event.tag_exclusivity.tag_id);
             break;
         }
         case ControlEventType::SetThreadName: {
@@ -350,10 +363,39 @@ class Backend
             .message = _log_message_formatting_buffer,
         };
 
+        // Create a sink mask of the allowed sinks for this event given the
+        // exclusiveness of each tag
+        //
+        // Note that this creates the union of what each tag wants, so if an
+        // event has two tags which are exclusive to different sinks, the event
+        // will be sent to both sinks
+        std::bitset<PAPPER_MAX_NUM_SINKS> allowed_sinks;
+        bool has_exclusive_tag = false;
+        if (!_exclusive_tags.empty())
+        {
+            const TagId* tag_ids = event_data.tags.get_ids();
+            for (size_t i = 0; i < event_data.tags.n_tags(); i++)
+            {
+                auto it = _exclusive_tags.find(tag_ids[i]);
+                if (it != _exclusive_tags.end())
+                {
+                    allowed_sinks |= it->second;
+                    has_exclusive_tag = true;
+                }
+            }
+        }
+        if (!has_exclusive_tag)
+        {
+            allowed_sinks.set();
+        }
+
         // Write the event to every active sink
         for (auto& sink : _active_sinks)
         {
-            sink->try_write(event_data);
+            if (allowed_sinks[sink->get_id()])
+            {
+                sink->try_write(event_data);
+            }
         }
 
         return total_event_size;
@@ -516,10 +558,9 @@ class Backend
 
         // Loop through all bits of the mask and if a bit is 1 that sink is
         // active and should be stored
-        for (int id = 0; id < 64; id++)
+        for (int id = 0; id < PAPPER_MAX_NUM_SINKS; id++)
         {
-            bool is_active = (_active_sinks_mask >> id) & 1u;
-            if (is_active)
+            if (_active_sinks_mask[id])
             {
                 _active_sinks.push_back(sink_store.get_sink_by_id(id));
             }
@@ -596,8 +637,10 @@ class Backend
     std::atomic<State> _state = State::NotStarted;
     std::atomic<ThreadContextNode*> _head = nullptr;
     // A 1 at bit i of the mask means that sink with id i is active
-    uint64_t _active_sinks_mask;
+    std::bitset<PAPPER_MAX_NUM_SINKS> _active_sinks_mask;
     std::vector<std::shared_ptr<Sink> > _active_sinks;
+    std::unordered_map<TagId, std::bitset<PAPPER_MAX_NUM_SINKS> >
+        _exclusive_tags;
     Clock _clock;
     std::string _log_message_formatting_buffer;
     std::chrono::system_clock::duration _sleep_duration

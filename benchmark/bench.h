@@ -22,6 +22,10 @@
 // place_threads(). Pinning the backend is up to each bench_<library>.cpp, via
 // Options::backend_cpu.
 
+#ifdef __APPLE__
+#include <time.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -42,7 +46,25 @@
 namespace bench
 {
 
+#ifdef __APPLE__
+// GCC's std::chrono::steady_clock only ticks every microsecond on macOS, which
+// is longer than a whole latency burst can take, so read the raw clock directly
+struct Clock
+{
+    using duration = std::chrono::nanoseconds;
+    using rep = duration::rep;
+    using period = duration::period;
+    using time_point = std::chrono::time_point<Clock>;
+    static constexpr bool is_steady = true;
+
+    static time_point now() noexcept
+    {
+        return time_point(duration(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)));
+    }
+};
+#else
 using Clock = std::chrono::steady_clock;
+#endif
 
 enum class Mode
 {

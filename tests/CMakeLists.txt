@@ -2,7 +2,14 @@ cmake_minimum_required(VERSION 3.22)
 
 project(papper-tests LANGUAGES CXX)
 
-add_subdirectory(.. papper)
+# Only add papper when configured standalone. When the top-level
+# CMakeLists.txt adds this folder for its compile database, papper::papper
+# already exists
+if(NOT TARGET papper::papper)
+  add_subdirectory(.. papper)
+endif()
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 include(FetchContent)
 FetchContent_Declare(
@@ -64,6 +71,7 @@ endfunction()
 papper_integration_test(logging)
 papper_integration_test(sinks)
 papper_integration_test(config)
+papper_integration_test(exclusivity)
 papper_integration_test(global_config)
 papper_integration_test(backend)
 papper_integration_test(threads)

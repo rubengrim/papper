@@ -2,10 +2,14 @@
 
 // IWYU pragma: always_keep
 
+#include <bitset>
 #include <memory>
 
 #include "papper/detail/backend.h"
+#include "papper/detail/control_event.h"
+#include "papper/detail/sink_store.h"
 #include "papper/sink.h"
+#include "papper/tag.h"
 
 namespace papper
 {
@@ -28,14 +32,12 @@ requires(std::derived_from<SinkTs, Sink>&&...) inline void set_sinks(
     std::shared_ptr<SinkTs>... sinks)
 {
     bool found_null_sink = false;
-
     auto check_if_null = [&found_null_sink](std::shared_ptr<Sink> sink) {
         if (sink == nullptr)
         {
             found_null_sink = true;
         }
     };
-
     (check_if_null(sinks), ...);
 
     if (found_null_sink)
@@ -47,9 +49,10 @@ requires(std::derived_from<SinkTs, Sink>&&...) inline void set_sinks(
         return;
     }
 
-    const uint64_t mask = detail::pack_sinks_into_id_mask(sinks...);
+    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
+        = detail::pack_sinks_into_id_mask(sinks...);
     detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = mask };
+    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
     detail::push_control_event(detail::ControlEventType::SetSinks, event);
 }
 
@@ -63,9 +66,10 @@ inline void register_sink(std::shared_ptr<Sink> sink)
         return;
     }
 
-    const uint64_t mask = detail::pack_sinks_into_id_mask(sink);
+    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
+        = detail::pack_sinks_into_id_mask(sink);
     detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = mask };
+    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
     detail::push_control_event(detail::ControlEventType::RegisterSink, event);
 }
 
@@ -80,9 +84,10 @@ inline void unregister_sink(std::shared_ptr<Sink> sink)
         return;
     }
 
-    const uint64_t mask = detail::pack_sinks_into_id_mask(sink);
+    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
+        = detail::pack_sinks_into_id_mask(sink);
     detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = mask };
+    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
     detail::push_control_event(detail::ControlEventType::UnregisterSink,
                                event);
 }
@@ -110,6 +115,50 @@ inline void set_filter(Expr filter_expr)
 inline void clear_filter()
 {
     detail::SinkStore::get_or_create_instance().clear_filter_for_all_sinks();
+}
+
+template <typename... SinkTs>
+requires(std::derived_from<SinkTs, Sink>&&...) inline auto make_exclusive(
+    const Tag& tag, std::shared_ptr<SinkTs>... sinks)
+{
+    static_assert(sizeof...(sinks) > 0,
+                  "make_exclusive() must be called with at least one sink");
+
+    bool found_null_sink = false;
+    auto check_if_null = [&found_null_sink](std::shared_ptr<Sink> sink) {
+        if (sink == nullptr)
+        {
+            found_null_sink = true;
+        }
+    };
+    (check_if_null(sinks), ...);
+
+    if (found_null_sink)
+    {
+        detail::diagnostics::report(DiagnosticLevel::Warning,
+                                    "Called make_exclusive() with at "
+                                    "least one sink being nullptr. "
+                                    "Ignoring the call.");
+        return;
+    }
+
+    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
+        = detail::pack_sinks_into_id_mask(sinks...);
+
+    detail::ControlEvent event;
+    event.tag_exclusivity.tag_id = tag.id();
+    event.tag_exclusivity.sink_id_mask = &mask;
+    detail::push_control_event(detail::ControlEventType::SetTagExclusivity,
+                               event);
+}
+
+inline void clear_exclusivity(const Tag& tag)
+{
+    detail::ControlEvent event;
+    event.tag_exclusivity.tag_id = tag.id();
+    event.tag_exclusivity.sink_id_mask = nullptr;
+    detail::push_control_event(detail::ControlEventType::ClearTagExclusivity,
+                               event);
 }
 
 // Sets the pattern for all sinks
@@ -164,8 +213,8 @@ inline void set_thread_name(std::string_view name)
     // lifetime of the passed string_view does not matter
     detail::ControlEvent event;
     event.set_thread_name
-        = detail::SetThreadNameData{ .name = name.data(),
-                                     .name_size = name.size() };
+        = detail::SetThreadNameEventData{ .name = name.data(),
+                                          .name_size = name.size() };
     detail::push_control_event(detail::ControlEventType::SetThreadName, event);
 }
 

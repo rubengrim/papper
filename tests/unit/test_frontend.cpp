@@ -117,7 +117,9 @@ TEST_CASE("decode_and_format formats decoded arguments")
         const std::vector<std::byte> buffer = encode_args(7);
         const std::byte* ptr = buffer.data();
         std::string out = "x=";
-        decode_and_format<decltype(PAPPER_COMPILE_STRING("{}")), int>(out,
+        // GCC doesn't allow PAPPER_COMPILE_STRING directly inside decltype
+        constexpr auto fmt_str = PAPPER_COMPILE_STRING("{}");
+        decode_and_format<std::remove_const_t<decltype(fmt_str)>, int>(out,
                                                                        ptr);
         CHECK(out == "x=7");
     }
@@ -153,17 +155,17 @@ TEST_CASE("tag detection helpers")
     static constexpr Tag tag{ "tag" };
     static_assert(is_tags_v<Tag>);
     static_assert(is_tags_v<const Tag&>);
-    static_assert(is_tags_v<Tags>);
-    static_assert(is_tags_v<const Tags&>);
+    static_assert(is_tags_v<TagSet>);
+    static_assert(is_tags_v<const TagSet&>);
     static_assert(!is_tags_v<const char*>);
     static_assert(!is_tags_v<std::string_view>);
 
-    constexpr Tags from_tag = get_tag_bundle<true>([]() -> const Tag& {
+    constexpr TagSet from_tag = get_tag_bundle<true>([]() -> const Tag& {
         return tag;
     });
     static_assert(from_tag.contain(tag));
 
-    constexpr Tags empty
+    constexpr TagSet empty
         = get_tag_bundle<false>([]() { return "a format string"; });
     static_assert(!empty.contain(tag));
     CHECK(empty.display_name_sv().empty());

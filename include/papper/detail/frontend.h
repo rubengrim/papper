@@ -234,6 +234,7 @@ inline void init_thread_context(const size_t queue_size
 
 // Pushes a control event to the queue and blocks until the backend has handled
 // it
+//
 // See control_events.h for event state handling and who is responsible for
 // freeing any dynamic memory sent in an event
 inline ControlEventResult push_control_event(const ControlEventType type,
@@ -267,7 +268,7 @@ inline ControlEventResult push_control_event(const ControlEventType type,
             diagnostics::report(
                 DiagnosticLevel::Warning,
                 "Dropped a control event of type "
-                "ControlEventType::%s because it's encoded size "
+                "ControlEventType::%s because its encoded size "
                 "(%zu bytes) is larger than the thread queue "
                 "capacity (%zu bytes), so it would block forever.",
                 control_event_type_to_string(type),
@@ -440,11 +441,12 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     Codec<size_t>::encode(buffer, total_args_size, sizeof(size_t));
 
     size_store_idx = 0;
-    auto encode_arg = [&buffer, &size_store, &size_store_idx]<typename ArgT>(
-                          const ArgT& arg) {
-        const size_t size = size_store[size_store_idx++];
-        Codec<std::remove_cvref_t<ArgT> >::encode(buffer, arg, size);
-    };
+    [[maybe_unused]] auto encode_arg
+        = [&buffer, &size_store, &size_store_idx]<typename ArgT>(
+              const ArgT& arg) {
+              const size_t size = size_store[size_store_idx++];
+              Codec<std::remove_cvref_t<ArgT> >::encode(buffer, arg, size);
+          };
     (encode_arg(args), ...);
 
     q.commit_write(write.new_write_pos);
@@ -509,18 +511,18 @@ auto get_decoding_fn(CompileFmtStr) -> DecodingFunction<CompileFmtStr>;
 
 template <typename T>
 constexpr bool is_tags_v = std::is_same_v<std::remove_cvref_t<T>, Tag>
-                           || std::is_same_v<std::remove_cvref_t<T>, Tags>;
+                           || std::is_same_v<std::remove_cvref_t<T>, TagSet>;
 
 template <bool ArgIsTags, typename ArgF>
-consteval Tags get_tag_bundle(ArgF arg)
+consteval TagSet get_tag_bundle(ArgF arg)
 {
     if constexpr (ArgIsTags)
     {
-        return Tags{ arg() };
+        return TagSet{ arg() };
     }
     else
     {
-        return Tags{};
+        return TagSet{};
     }
 }
 
@@ -533,7 +535,7 @@ consteval Tags get_tag_bundle(ArgF arg)
     [] {                                                                      \
         struct PapperCompileString : fmt::compiled_string                     \
         {                                                                     \
-            using char_type = char;                                           \
+            using char_type [[maybe_unused]] = char;                          \
             constexpr explicit operator fmt::string_view() const              \
             {                                                                 \
                 return str;                                                   \
@@ -547,7 +549,7 @@ consteval Tags get_tag_bundle(ArgF arg)
     {                                                                         \
         static constexpr bool is_tags                                         \
             = papper::detail::is_tags_v<decltype(tags_or_fmt_str)>;           \
-        static constexpr papper::Tags tags                                    \
+        static constexpr papper::TagSet tags                                  \
             = papper::detail::get_tag_bundle<is_tags>(                        \
                 [&]() -> decltype(auto) { return (tags_or_fmt_str); });       \
         static constexpr std::string_view fmt_str                             \

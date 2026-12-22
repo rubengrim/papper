@@ -12,7 +12,7 @@ namespace papper
 struct LogEventData
 {
     LogLevel level;
-    const Tags& tags;
+    const TagSet& tags;
     std::string_view thread_name;
     std::chrono::sys_time<std::chrono::nanoseconds> timestamp;
     std::string_view filename;

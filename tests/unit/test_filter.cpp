@@ -12,13 +12,13 @@ constexpr Tag net{ "net" };
 constexpr Tag db{ "db" };
 constexpr Tag ui{ "ui" };
 
-constexpr Tags no_tags{};
-constexpr Tags net_tags{ net };
-constexpr Tags db_tags{ db };
-constexpr Tags net_db_tags = net | db;
-constexpr Tags all_tags = net | db | ui;
+constexpr TagSet no_tags{};
+constexpr TagSet net_tags{ net };
+constexpr TagSet db_tags{ db };
+constexpr TagSet net_db_tags = net | db;
+constexpr TagSet all_tags = net | db | ui;
 
-constexpr LogEventData make_event(LogLevel level, const Tags& tags)
+constexpr LogEventData make_event(LogLevel level, const TagSet& tags)
 {
     return LogEventData{
         .level = level,

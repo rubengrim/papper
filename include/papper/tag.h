@@ -3,9 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-#define PAPPER_TAG_MARKER '#'
-#define PAPPER_MAX_TAGS_PER_EVENT 16
-#define PAPPER_MAX_TAG_BUNDLE_DISPLAY_SIZE 16 * 20
+#include "papper/detail/globals.h"
 
 namespace papper
 {
@@ -62,11 +60,11 @@ class Tag
     TagId _id;
 };
 
-class Tags
+class TagSet
 {
   public:
-    consteval Tags() {};
-    consteval Tags(const Tag& tag) : _tag_ids{ tag.id() }, _n_tags{ 1 }
+    consteval TagSet() {};
+    consteval TagSet(const Tag& tag) : _tag_ids{ tag.id() }, _n_tags{ 1 }
     {
         push_char_to_display_name(PAPPER_TAG_MARKER);
         for (char c : tag.name())
@@ -79,7 +77,7 @@ class Tags
     consteval void push_char_to_display_name(char c)
     {
         // TODO: throw?
-        if (_display_name_size < PAPPER_MAX_TAG_BUNDLE_DISPLAY_SIZE)
+        if (_display_name_size < PAPPER_MAX_TAG_SET_DISPLAY_SIZE)
         {
             _display_name[_display_name_size++] = c;
         }
@@ -103,12 +101,22 @@ class Tags
         return { _display_name, _display_name_size };
     }
 
-    friend consteval Tags operator|(const Tags& lhs, const Tags& rhs);
+    friend consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs);
 
     // Returns whether or not the tags contain the given tag
     constexpr bool contain(const Tag& tag) const
     {
         return contain(tag.id());
+    }
+
+    constexpr const TagId* get_ids() const
+    {
+        return _tag_ids;
+    }
+
+    constexpr size_t n_tags() const
+    {
+        return _n_tags;
     }
 
     // Returns whether or not the tags contain the given tag id
@@ -128,14 +136,14 @@ class Tags
 
   private:
     TagId _tag_ids[PAPPER_MAX_TAGS_PER_EVENT] = {};
-    char _display_name[PAPPER_MAX_TAG_BUNDLE_DISPLAY_SIZE] = {};
+    char _display_name[PAPPER_MAX_TAG_SET_DISPLAY_SIZE] = {};
     size_t _n_tags = 0;
     size_t _display_name_size = 0;
 };
 
-consteval Tags operator|(const Tags& lhs, const Tags& rhs)
+consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs)
 {
-    Tags result = lhs;
+    TagSet result = lhs;
     for (size_t i = 0; i < rhs._n_tags; i++)
     {
         if (result._n_tags == PAPPER_MAX_TAGS_PER_EVENT)

@@ -2,9 +2,14 @@ cmake_minimum_required(VERSION 3.22)
 
 project(papper-example LANGUAGES CXX)
 
-add_compile_options(-O2 -g -fno-omit-frame-pointer)
+add_compile_options(-O3 -Wall -Wextra -pedantic)
 
-add_subdirectory(.. papper)
+# Only add papper when configured standalone. When the top-level
+# CMakeLists.txt adds this folder for its compile database, papper::papper
+# already exists
+if(NOT TARGET papper::papper)
+  add_subdirectory(.. papper)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 add_executable(example main.cpp)

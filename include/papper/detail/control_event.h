@@ -1,12 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 
 #include "papper/codec.h"
 #include "papper/detail/event.h"
+#include "papper/tag.h"
 
 namespace papper::detail
 {
@@ -19,6 +20,8 @@ enum class ControlEventType
     SetSinks,
     RegisterSink,
     UnregisterSink,
+    SetTagExclusivity,
+    ClearTagExclusivity,
     SetThreadName,
     CPUAffinity,
     BackendSleepDuration,
@@ -36,6 +39,10 @@ inline const char* control_event_type_to_string(const ControlEventType type)
         return "RegisterSink";
     case ControlEventType::UnregisterSink:
         return "UnregisterSink";
+    case ControlEventType::SetTagExclusivity:
+        return "SetTagExclusivity";
+    case ControlEventType::ClearTagExclusivity:
+        return "ClearTagExclusivity";
     case ControlEventType::SetThreadName:
         return "SetThreadName";
     case ControlEventType::CPUAffinity:
@@ -45,6 +52,8 @@ inline const char* control_event_type_to_string(const ControlEventType type)
     case ControlEventType::Callback:
         return "Callback";
     }
+
+    return "Unknown";
 }
 
 // State of the control event shared between caller and the backend
@@ -95,12 +104,19 @@ enum class ControlEventResult
 struct SinkEventData
 {
     // A 1 at bit i of the mask means that the sink with id i is selected
-    // Whether "selected" means that it should be registered or unregistered is
-    // up to the event type
-    uint64_t sink_id_mask;
+    // Whether "selected" means that it should be registered, unregistered or
+    // anything else is up to the event type
+    const std::bitset<PAPPER_MAX_NUM_SINKS>* sink_id_mask;
 };
 
-struct SetThreadNameData
+struct TagExclusivityEventData
+{
+    TagId tag_id;
+    // The tag is exclusive to all sinks selected in the mask
+    const std::bitset<PAPPER_MAX_NUM_SINKS>* sink_id_mask;
+};
+
+struct SetThreadNameEventData
 {
     const char* name;
     size_t name_size;
@@ -130,7 +146,8 @@ struct CallbackEventData
 union ControlEvent
 {
     SinkEventData sink;
-    SetThreadNameData set_thread_name;
+    TagExclusivityEventData tag_exclusivity;
+    SetThreadNameEventData set_thread_name;
     CPUAffinityEventData cpu_affinity;
     BackendSleepDurationEventData sleep_duration;
     CallbackEventData callback_event;
