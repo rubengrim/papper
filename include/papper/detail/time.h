@@ -361,6 +361,11 @@ class Clock
         return _ns_per_tick * ts;
     }
 
+    int64_t to_int_ns(uint64_t ts) const
+    {
+        return (int64_t)(_ns_per_tick * ts);
+    }
+
   private:
     // Stores the system time together with the value of the tsc at that same
     // time point, so that another tsc value can be converted to actual wall

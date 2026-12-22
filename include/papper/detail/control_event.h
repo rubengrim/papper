@@ -17,6 +17,7 @@ namespace papper::detail
 // change to a new sink
 enum class ControlEventType
 {
+    Empty,
     SetSinks,
     RegisterSink,
     UnregisterSink,
@@ -25,6 +26,7 @@ enum class ControlEventType
     SetThreadName,
     CPUAffinity,
     BackendSleepDuration,
+    ClockResyncInterval,
     Callback,
 };
 
@@ -33,6 +35,8 @@ inline const char* control_event_type_to_string(const ControlEventType type)
 {
     switch (type)
     {
+    case ControlEventType::Empty:
+        return "Empty";
     case ControlEventType::SetSinks:
         return "SetSinks";
     case ControlEventType::RegisterSink:
@@ -49,6 +53,8 @@ inline const char* control_event_type_to_string(const ControlEventType type)
         return "CPUAffinity";
     case ControlEventType::BackendSleepDuration:
         return "BackendSleepDuration";
+    case ControlEventType::ClockResyncInterval:
+        return "ClockResyncInterval";
     case ControlEventType::Callback:
         return "Callback";
     }
@@ -101,6 +107,10 @@ enum class ControlEventResult
     Failed,
 };
 
+struct EmptyEventData
+{
+};
+
 struct SinkEventData
 {
     // A 1 at bit i of the mask means that the sink with id i is selected
@@ -129,7 +139,12 @@ struct CPUAffinityEventData
 
 struct BackendSleepDurationEventData
 {
-    std::chrono::system_clock::duration duration;
+    std::chrono::nanoseconds duration;
+};
+
+struct ClockResyncIntervalEventData
+{
+    std::chrono::nanoseconds interval;
 };
 
 // Instructs the backend to call cb(arg1, arg2, arg3)
@@ -145,11 +160,13 @@ struct CallbackEventData
 
 union ControlEvent
 {
+    EmptyEventData empty;
     SinkEventData sink;
     TagExclusivityEventData tag_exclusivity;
     SetThreadNameEventData set_thread_name;
     CPUAffinityEventData cpu_affinity;
     BackendSleepDurationEventData sleep_duration;
+    ClockResyncIntervalEventData clock_resync;
     CallbackEventData callback_event;
 };
 

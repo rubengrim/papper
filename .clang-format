@@ -1,5 +1,7 @@
 BasedOnStyle: GNU
 
+Standard: Latest
+
 IndentWidth: 4
 
 BreakAfterReturnType: ExceptShortType

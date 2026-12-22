@@ -119,11 +119,6 @@ class Backend
     }
 
   private:
-    void set_sleep_duration(const std::chrono::system_clock::duration duration)
-    {
-        _sleep_duration = duration;
-    }
-
     bool try_pin_thread(int cpu_id)
     {
         // Thread pinning is not a thing on mac, so this function only does
@@ -249,7 +244,7 @@ class Backend
         Codec<ControlEvent>::decode(buffer, event);
 
         std::atomic<ThreadControlEventStatus>* ctrl_event_status;
-        Codec<StaticDataRef<std::atomic<ThreadControlEventStatus> > >::decode(
+        Codec<StaticDataRef<std::atomic<ThreadControlEventStatus>>>::decode(
             buffer, ctrl_event_status);
 
         // Try to set the state to Processing via a CAS, which will let the
@@ -272,6 +267,9 @@ class Backend
         bool succeeded = true;
         switch (type)
         {
+        case ControlEventType::Empty: {
+            break;
+        }
         case ControlEventType::SetSinks: {
             _active_sinks_mask = *event.sink.sink_id_mask;
             rebuild_active_sink_list();
@@ -306,7 +304,13 @@ class Backend
             break;
         }
         case ControlEventType::BackendSleepDuration: {
-            set_sleep_duration(event.sleep_duration.duration);
+            _sleep_duration = event.sleep_duration.duration;
+            break;
+        }
+        case ControlEventType::ClockResyncInterval: {
+            _clock_resync_interval
+                = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    event.clock_resync.interval);
             break;
         }
         case ControlEventType::Callback: {
@@ -588,33 +592,19 @@ class Backend
             _active_sinks_mask = pack_sinks_into_id_mask(default_sink);
             rebuild_active_sink_list();
 
-            const double resync_utc_offset_interval_ns = 1e6 * 1000.0;
-            const double resync_to_system_clock_interval_ns = 1e6 * 100.0;
-
-            uint64_t last_utc_offset_resync = 0;
-            uint64_t last_system_clock_resync = 0;
-
-            auto poll_clock_resync = [&]() {
-                uint64_t now = read_tsc();
-                if (_clock.to_ns(now - last_utc_offset_resync)
-                    > resync_utc_offset_interval_ns)
-                {
-                    _clock.recalculate_utc_offset();
-                    last_utc_offset_resync = now;
-                }
-
-                now = read_tsc();
-                if (_clock.to_ns(now - last_system_clock_resync)
-                    > resync_to_system_clock_interval_ns)
-                {
-                    _clock.sync_to_system_clock();
-                    last_system_clock_resync = now;
-                }
-            };
+            uint64_t last_clock_resync = 0;
 
             while (get_backend_state() == State::Running)
             {
-                poll_clock_resync();
+                uint64_t now = read_tsc();
+                if (_clock.to_int_ns(now - last_clock_resync)
+                    > _clock_resync_interval.count())
+                {
+                    last_clock_resync = now;
+                    _clock.sync_to_system_clock();
+                    _clock.recalculate_utc_offset();
+                }
+
                 bool processed_events = poll_threads();
 
                 // If the queues had no events, flush all sinks
@@ -638,13 +628,15 @@ class Backend
     std::atomic<ThreadContextNode*> _head = nullptr;
     // A 1 at bit i of the mask means that sink with id i is active
     std::bitset<PAPPER_MAX_NUM_SINKS> _active_sinks_mask;
-    std::vector<std::shared_ptr<Sink> > _active_sinks;
-    std::unordered_map<TagId, std::bitset<PAPPER_MAX_NUM_SINKS> >
+    std::vector<std::shared_ptr<Sink>> _active_sinks;
+    std::unordered_map<TagId, std::bitset<PAPPER_MAX_NUM_SINKS>>
         _exclusive_tags;
     Clock _clock;
     std::string _log_message_formatting_buffer;
-    std::chrono::system_clock::duration _sleep_duration
-        = std::chrono::microseconds(100);
+    std::chrono::nanoseconds _clock_resync_interval
+        = std::chrono::milliseconds{ 200 };
+    std::chrono::nanoseconds _sleep_duration
+        = std::chrono::microseconds{ 100 };
     std::thread _backend_thread;
 };
 
