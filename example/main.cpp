@@ -1,6 +1,8 @@
+#include <chrono>
 #include <cstdlib>
 #include <fcntl.h>
 #include <string_view>
+#include <thread>
 #include <unistd.h>
 
 #include "papper/console_sink.h"
@@ -16,20 +18,19 @@ int main()
     constexpr papper::Tag tag2{ "tag2" };
     constexpr papper::Tag tag3{ "tag3" };
 
-    auto dsink = papper::get_default_sink();
-    auto fsink
-        = papper::get_or_create_sink<papper::FileSink>("fsink", "test.log");
-    papper::set_filter(papper::filter::all_of(tag1, tag2, tag3));
-    papper::make_exclusive(tag1, fsink);
-    papper::clear_exclusivity(tag1);
+    // papper::set_backend_clock_resync_interval(std::chrono::seconds{ 10 });
+    // papper::set_backend_sleep_duration(std::chrono::seconds{ 4 });
 
-    PAPPER_WARN(tag1 | tag2 | tag3, "message 1");
-    PAPPER_WARN(tag1 | tag2, "message 2");
+    auto fsink = papper::get_or_create_sink<papper::FileSink>("fsink", stdout);
+    fsink->set_flush_buffer_size(900000);
+    papper::set_backend_flush_interval(std::chrono::milliseconds{ 1 });
 
-    PAPPER_ERROR(tag1 | tag2 | tag3, "message 1");
-    PAPPER_ERROR(tag1 | tag2, "message 2");
+    papper::set_sinks(fsink);
 
-    papper::flush();
-
-    PAPPER_INFO(tag1 | tag2 | tag3, "after");
+    for (int i = 0; i < 1000; i++)
+    {
+        PAPPER_TRACE("{}", i);
+        std::this_thread::sleep_for(std::chrono::milliseconds{ 250 });
+        // papper::flush();
+    }
 }
