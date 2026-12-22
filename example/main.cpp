@@ -28,4 +28,8 @@ int main()
 
     PAPPER_ERROR(tag1 | tag2 | tag3, "message 1");
     PAPPER_ERROR(tag1 | tag2, "message 2");
+
+    papper::flush();
+
+    PAPPER_INFO(tag1 | tag2 | tag3, "after");
 }
