@@ -19,8 +19,9 @@ namespace papper
 /* Sink creation and configuration */
 
 template <typename SinkT, typename... ConstructionArgs>
-requires std::derived_from<SinkT, Sink> std::shared_ptr<SinkT>
-get_or_create_sink(std::string_view name, ConstructionArgs... args)
+    requires std::derived_from<SinkT, Sink>
+std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
+                                          ConstructionArgs... args)
 {
     return detail::SinkStore::get_or_create_instance()
         .get_or_create_sink<SinkT>(name, args...);
@@ -32,8 +33,8 @@ inline auto get_default_sink()
 }
 
 template <typename... SinkTs>
-requires(std::derived_from<SinkTs, Sink>&&...) inline void set_sinks(
-    std::shared_ptr<SinkTs>... sinks)
+    requires(std::derived_from<SinkTs, Sink> && ...)
+inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
 {
     bool found_null_sink = false;
     auto check_if_null = [&found_null_sink](std::shared_ptr<Sink> sink) {
@@ -128,7 +129,7 @@ auto set_pattern()
 {
     detail::SinkStore::get_or_create_instance().set_pattern_for_all_sinks(
         std::make_unique<
-            detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen> >());
+            detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>());
 }
 
 // Sets colors for all sinks
@@ -153,8 +154,8 @@ inline void disable_colors()
 /* Exclusive tags */
 
 template <typename... SinkTs>
-requires(std::derived_from<SinkTs, Sink>&&...) inline auto make_exclusive(
-    const Tag& tag, std::shared_ptr<SinkTs>... sinks)
+    requires(std::derived_from<SinkTs, Sink> && ...)
+inline auto make_exclusive(const Tag& tag, std::shared_ptr<SinkTs>... sinks)
 {
     static_assert(sizeof...(sinks) > 0,
                   "make_exclusive() must be called with at least one sink");
@@ -228,16 +229,19 @@ inline void set_thread_name(std::string_view name)
 
 /* Backend configuration */
 
-// Returns true if pinning was successful, false otherwise
-// Only linux supported for now, so will always return false for any other
-// platform
-inline bool pin_backend_thread(const int cpu_id)
+inline void set_backend_flush_interval(std::chrono::nanoseconds interval)
 {
+    if (interval.count() < 0)
+    {
+        detail::diagnostics::report(DiagnosticLevel::Warning,
+                                    "Called set_backend_flush_interval() with "
+                                    "a negative interval. Clamping to 0.");
+        interval = std::chrono::nanoseconds::zero();
+    }
+
     detail::ControlEvent event;
-    event.cpu_affinity = detail::CPUAffinityEventData{ cpu_id };
-    return detail::push_control_event(detail::ControlEventType::CPUAffinity,
-                                      event)
-           == detail::ControlEventResult::Succeeded;
+    event.flush_interval = detail::FlushIntervalEventData{ interval };
+    detail::push_control_event(detail::ControlEventType::FlushInterval, event);
 }
 
 inline void set_backend_sleep_duration(std::chrono::nanoseconds duration)
@@ -251,9 +255,8 @@ inline void set_backend_sleep_duration(std::chrono::nanoseconds duration)
     }
 
     detail::ControlEvent event;
-    event.sleep_duration = detail::BackendSleepDurationEventData{ duration };
-    detail::push_control_event(detail::ControlEventType::BackendSleepDuration,
-                               event);
+    event.sleep_duration = detail::SleepDurationEventData{ duration };
+    detail::push_control_event(detail::ControlEventType::SleepDuration, event);
 }
 
 inline void
@@ -272,6 +275,18 @@ set_backend_clock_resync_interval(std::chrono::nanoseconds interval)
     event.clock_resync = detail::ClockResyncIntervalEventData{ interval };
     detail::push_control_event(detail::ControlEventType::ClockResyncInterval,
                                event);
+}
+//
+// Returns true if pinning was successful, false otherwise
+// Only linux supported for now, so will always return false for any other
+// platform
+inline bool pin_backend_thread(const int cpu_id)
+{
+    detail::ControlEvent event;
+    event.cpu_affinity = detail::CPUAffinityEventData{ cpu_id };
+    return detail::push_control_event(detail::ControlEventType::CPUAffinity,
+                                      event)
+           == detail::ControlEventResult::Succeeded;
 }
 
 /* Misc */

@@ -762,8 +762,8 @@ inline std::string_view get_level_color(const ColorConfig& colors,
 // adds a reference to the returned type, so pattern fields aren't
 // actually copied
 template <PatternField Field>
-constexpr decltype(auto)
-    get_field(const LogEventData& data, const ColorConfig& colors)
+constexpr decltype(auto) get_field(const LogEventData& data,
+                                   const ColorConfig& colors)
 {
     if constexpr (Field.type == PatternFieldType::Level)
         return (level_to_name<Field>(data.level));
@@ -832,7 +832,7 @@ class PatternFormatter : public PatternFormatterBase
     std::unique_ptr<PatternFormatterBase> clone() const override
     {
         return std::make_unique<
-            PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen> >(*this);
+            PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>(*this);
     }
 
   private:

@@ -303,8 +303,14 @@ class Backend
             succeeded = try_pin_thread(event.cpu_affinity.cpu_id);
             break;
         }
-        case ControlEventType::BackendSleepDuration: {
+        case ControlEventType::SleepDuration: {
             _sleep_duration = event.sleep_duration.duration;
+            break;
+        }
+        case ControlEventType::FlushInterval: {
+            _flush_interval
+                = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    event.flush_interval.interval);
             break;
         }
         case ControlEventType::ClockResyncInterval: {
@@ -593,10 +599,13 @@ class Backend
             rebuild_active_sink_list();
 
             uint64_t last_clock_resync = 0;
+            uint64_t last_flush = 0;
 
+            uint64_t now = read_tsc();
             while (get_backend_state() == State::Running)
             {
-                uint64_t now = read_tsc();
+                // Check if the clock should be resynced
+                now = read_tsc();
                 if (_clock.to_int_ns(now - last_clock_resync)
                     > _clock_resync_interval.count())
                 {
@@ -605,11 +614,14 @@ class Backend
                     _clock.recalculate_utc_offset();
                 }
 
-                bool processed_events = poll_threads();
+                poll_threads();
 
-                // If the queues had no events, flush all sinks
-                if (!processed_events)
+                // Check if the sinks should be flushed
+                now = read_tsc();
+                if (_clock.to_int_ns(now - last_flush)
+                    > _flush_interval.count())
                 {
+                    last_flush = now;
                     for (auto& s : _active_sinks)
                     {
                         s->flush();
@@ -633,6 +645,7 @@ class Backend
         _exclusive_tags;
     Clock _clock;
     std::string _log_message_formatting_buffer;
+    std::chrono::nanoseconds _flush_interval = std::chrono::seconds{ 2 };
     std::chrono::nanoseconds _clock_resync_interval
         = std::chrono::milliseconds{ 200 };
     std::chrono::nanoseconds _sleep_duration

@@ -25,7 +25,8 @@ enum class ControlEventType
     ClearTagExclusivity,
     SetThreadName,
     CPUAffinity,
-    BackendSleepDuration,
+    FlushInterval,
+    SleepDuration,
     ClockResyncInterval,
     Callback,
 };
@@ -51,8 +52,10 @@ inline const char* control_event_type_to_string(const ControlEventType type)
         return "SetThreadName";
     case ControlEventType::CPUAffinity:
         return "CPUAffinity";
-    case ControlEventType::BackendSleepDuration:
-        return "BackendSleepDuration";
+    case ControlEventType::FlushInterval:
+        return "FlushInterval";
+    case ControlEventType::SleepDuration:
+        return "SleepDuration";
     case ControlEventType::ClockResyncInterval:
         return "ClockResyncInterval";
     case ControlEventType::Callback:
@@ -137,7 +140,12 @@ struct CPUAffinityEventData
     int cpu_id;
 };
 
-struct BackendSleepDurationEventData
+struct FlushIntervalEventData
+{
+    std::chrono::nanoseconds interval;
+};
+
+struct SleepDurationEventData
 {
     std::chrono::nanoseconds duration;
 };
@@ -165,7 +173,8 @@ union ControlEvent
     TagExclusivityEventData tag_exclusivity;
     SetThreadNameEventData set_thread_name;
     CPUAffinityEventData cpu_affinity;
-    BackendSleepDurationEventData sleep_duration;
+    FlushIntervalEventData flush_interval;
+    SleepDurationEventData sleep_duration;
     ClockResyncIntervalEventData clock_resync;
     CallbackEventData callback_event;
 };
