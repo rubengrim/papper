@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <iterator>
@@ -56,13 +57,25 @@ enum class PatternFieldSpec
     FileNameOnly, // file.txt
     ColorLevel,   // Will use the log level color
     ColorReset,   // Ansi reset code
-    ColorCustom,
+    ColorCustom,  // Any combination of color specs, for example
+                  // "red,underline,bold"
+    Surround, // Will surround the field with whatever is around the * in the
+              // spec, and evaluate to nothing if the field value is empty
 };
 
 struct PatternField
 {
     PatternFieldType type;
     PatternFieldSpec spec;
+
+    // Only used by the Surround spec
+    //
+    // Stores positions into the pattern string to specify what goes before and
+    // after the field value
+    size_t before_start = 0;
+    size_t before_length = 0;
+    size_t after_start = 0;
+    size_t after_length = 0;
 };
 
 enum class ParsingError
@@ -73,17 +86,18 @@ enum class ParsingError
     EmptyField,
     UnknownFieldType,
     InvalidFieldSpec,
+    InvalidSurroundSpec,
+    InvalidEscape,
     InvalidFieldSyntax,
     TooManyFields,
     ExceedsMaxFmtStrLen,
 };
 
-consteval bool validate_custom_color_spec(std::string_view color_spec)
+consteval bool validate_custom_color_spec(const std::string_view color_spec)
 {
     for (auto name_it : std::views::split(color_spec, ','))
     {
         std::string_view name = { name_it.begin(), name_it.end() };
-        // Check if the color doesn't exist
         if (ColorCode::from_name(name) == "")
         {
             return false;
@@ -91,6 +105,68 @@ consteval bool validate_custom_color_spec(std::string_view color_spec)
     }
 
     return true;
+}
+
+// Find the next occurrence of c which isn't escaped with a backslash. Returns
+// npos if there is none
+consteval size_t find_unescaped(const std::string_view str, const char c,
+                                const size_t start)
+{
+    for (size_t i = start; i < str.size(); i++)
+    {
+        if (str[i] == '\\')
+        {
+            i++; // Skip the escaped character
+        }
+        else if (str[i] == c)
+        {
+            return i;
+        }
+    }
+
+    return std::string_view::npos;
+}
+
+// Only some characters may be escaped in the surround spec
+consteval bool validate_escapes(const std::string_view spec)
+{
+    for (size_t i = 0; i < spec.size(); i++)
+    {
+        if (spec[i] != '\\')
+        {
+            continue;
+        }
+
+        i++;
+        if (i == spec.size()
+            || std::string_view{ "\\:*{}" }.find(spec[i])
+                   == std::string_view::npos)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// A surround spec must contain exactly one unescaped *, which marks where the
+// value goes
+consteval std::optional<ParsingError>
+validate_surround_spec(const std::string_view spec)
+{
+    if (!validate_escapes(spec))
+    {
+        return ParsingError::InvalidEscape;
+    }
+
+    const size_t star_idx = find_unescaped(spec, '*', 0);
+    if (star_idx == std::string_view::npos
+        || find_unescaped(spec, '*', star_idx + 1) != std::string_view::npos)
+    {
+        return ParsingError::InvalidSurroundSpec;
+    }
+
+    return {};
 }
 
 // Given a type name and spec name, get the corresponding PatternField variant
@@ -127,7 +203,8 @@ get_and_validate_field(const std::string_view field_name,
             field.spec = PatternFieldSpec::None;
             return {};
         }
-        return ParsingError::InvalidFieldSpec;
+        field.spec = PatternFieldSpec::Surround;
+        return validate_surround_spec(spec);
     }
     if (field_name == "namedfields")
     {
@@ -137,7 +214,8 @@ get_and_validate_field(const std::string_view field_name,
             field.spec = PatternFieldSpec::None;
             return {};
         }
-        return ParsingError::InvalidFieldSpec;
+        field.spec = PatternFieldSpec::Surround;
+        return validate_surround_spec(spec);
     }
     else if (field_name == "thread")
     {
@@ -441,13 +519,9 @@ consteval auto parse_pattern(bool ignore_color_fields)
             }
 
             // Try to find the matching closing bracket
-            size_t bracket_close_idx = i + 1;
-            while (bracket_close_idx < size
-                   && PatternStr.data[bracket_close_idx] != '}')
-            {
-                ++bracket_close_idx;
-            }
-            if (bracket_close_idx == size)
+            const size_t bracket_close_idx
+                = find_unescaped({ PatternStr.data.data(), size }, '}', i + 1);
+            if (bracket_close_idx == std::string_view::npos)
             {
                 result.error = ParsingError::UnterminatedBrace;
                 return result;
@@ -465,10 +539,15 @@ consteval auto parse_pattern(bool ignore_color_fields)
             std::string_view field_name = "";
             std::string_view spec_name = "";
             std::string_view align = "";
-            for (auto part : std::views::split(field_content, ':'))
+            // Split the field into parts separated by :
+            size_t part_end = 0;
+            for (size_t part_start = 0; part_end != std::string_view::npos;
+                 part_start = part_end + 1)
             {
-
-                std::string_view s = { part.begin(), part.end() };
+                part_end = find_unescaped(field_content, ':', part_start);
+                // substr() stops at the end of the string if part_end is npos
+                const std::string_view s
+                    = field_content.substr(part_start, part_end - part_start);
 
                 if (s.empty())
                 {
@@ -507,6 +586,17 @@ consteval auto parse_pattern(bool ignore_color_fields)
             {
                 result.error = err;
                 return result;
+            }
+
+            if (field.spec == PatternFieldSpec::Surround)
+            {
+                const size_t spec_start
+                    = spec_name.data() - PatternStr.data.data();
+                const size_t star_idx = find_unescaped(spec_name, '*', 0);
+                field.before_start = spec_start;
+                field.before_length = star_idx;
+                field.after_start = spec_start + star_idx + 1;
+                field.after_length = spec_name.size() - star_idx - 1;
             }
 
             if (result.field_count >= MaxFields)
@@ -620,9 +710,61 @@ inline auto process_date_arg(const TimePoint& timepoint)
             timepoint));
 }
 
+template <size_t MaxSize>
+struct UnescapedText
+{
+    constexpr std::string_view sv() const
+    {
+        return { data.data(), size };
+    }
+
+    std::array<char, MaxSize> data = {};
+    size_t size = 0;
+};
+
+// Copies a part of the pattern string without the escaping backslashes
+template <StaticString PatternStr, size_t Start, size_t Length>
+consteval UnescapedText<Length> unescape()
+{
+    UnescapedText<Length> result;
+
+    for (size_t i = Start; i < Start + Length; i++)
+    {
+        if (PatternStr.data[i] == '\\')
+        {
+            i++;
+        }
+
+        result.data[result.size++] = PatternStr.data[i];
+    }
+    return result;
+}
+
+template <StaticString PatternStr, size_t Start, size_t Length>
+inline constexpr UnescapedText<Length> unescaped_text
+    = unescape<PatternStr, Start, Length>();
+
+// Get the text to output before and after the value of a field which can be
+// empty
+template <StaticString PatternStr, PatternField Field>
+constexpr std::pair<std::string_view, std::string_view> get_surrounding_text()
+{
+    if constexpr (Field.spec == PatternFieldSpec::Surround)
+    {
+        return {
+            unescaped_text<PatternStr, Field.before_start, Field.before_length>.sv(),
+            unescaped_text<PatternStr, Field.after_start, Field.after_length>.sv()
+        };
+    }
+    else // PatternFieldSpec::None
+    {
+        return { "", "" };
+    }
+}
+
 // Some arguments need to be processed and/or expanded into multiple arguments,
 // which happens here
-template <PatternField Field, typename ArgType>
+template <StaticString PatternStr, PatternField Field, typename ArgType>
 auto expand_and_process_arg(const ArgType& arg)
 {
     if constexpr (Field.type == PatternFieldType::Time)
@@ -650,13 +792,30 @@ auto expand_and_process_arg(const ArgType& arg)
             = path_sv.substr(path_sv.find_last_of("/\\") + 1);
         return std::make_tuple(filename);
     }
-    else if constexpr (Field.type == PatternFieldType::NamedFields)
+    else if constexpr (Field.type == PatternFieldType::Tags
+                       || Field.type == PatternFieldType::NamedFields)
     {
-        // Only used by the backend thread. Static so the memory is reused and
-        // the returned string_view stays valid until the event is formatted
         static std::string text;
+
         text.clear();
-        append_named_fields(text, arg);
+        if (!arg.empty())
+        {
+            constexpr auto surrounding
+                = get_surrounding_text<PatternStr, Field>();
+
+            text += surrounding.first;
+            if constexpr (Field.type == PatternFieldType::Tags)
+            {
+                // The arg is already the tags display name here
+                text += arg;
+            }
+            else
+            {
+                append_named_fields(text, arg);
+            }
+            text += surrounding.second;
+        }
+
         return std::make_tuple(std::string_view{ text });
     }
     else
@@ -781,8 +940,8 @@ constexpr decltype(auto) get_field(const LogEventData& data,
         static_assert(sizeof(int) == 0, "field is invalid");
 }
 
-// PatternFormatter is a template so we need a base class and then store
-// patterns as pointers to the base class
+// PatternFormatter is a template so we need to store them through a base class
+// pointer
 class PatternFormatterBase
 {
   public:
@@ -847,6 +1006,14 @@ class PatternFormatter : public PatternFormatterBase
     static_assert(_pattern_w_colors.error != ParsingError::InvalidFieldSpec,
                   "pattern contains unknown format spec or invalid field/spec "
                   "combination");
+    static_assert(_pattern_w_colors.error != ParsingError::InvalidEscape,
+                  "only these characters can be escaped with a backslash in "
+                  "the spec of a {tags} or {namedfields} field: \\ : * { }");
+    static_assert(
+        _pattern_w_colors.error != ParsingError::InvalidSurroundSpec,
+        "the spec of a {tags} or {namedfields} field must contain "
+        "exactly one unescaped '*', which marks where the value goes, like "
+        "{tags: [*]}");
     static_assert(_pattern_w_colors.error
                       != ParsingError::UnmatchedClosingBrace,
                   "pattern contains '}' with no matching "
@@ -860,7 +1027,8 @@ class PatternFormatter : public PatternFormatterBase
                   "pattern expands into a format string that exceeds the max; "
                   "use PAPPER_SET_LONG_PATTERN()");
 
-    // Serves the same purpose as FMT_COMPILE
+    // Serves the same purpose as FMT_COMPILE but works for string_views and
+    // takes UseColors
     template <bool UseColors>
     struct Compiled : fmt::compiled_string
     {
@@ -882,8 +1050,9 @@ class PatternFormatter : public PatternFormatterBase
         constexpr const PatternT& pattern
             = UseColors ? _pattern_w_colors : _pattern_wo_colors;
 
-        auto args = std::tuple_cat(expand_and_process_arg<pattern.fields[I]>(
-            get_field<pattern.fields[I]>(data, colors))...);
+        auto args = std::tuple_cat(
+            expand_and_process_arg<PatternStr, pattern.fields[I]>(
+                get_field<pattern.fields[I]>(data, colors))...);
 
         std::apply(
             [&out](const auto&... x) {

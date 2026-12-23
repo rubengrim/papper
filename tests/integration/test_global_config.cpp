@@ -56,7 +56,7 @@ struct GlobalConfigReset
         papper::enable_colors();
         papper::set_pattern<"{color:level}[{date:Ymd-} {time:HMSus}] "
                             "{level:padded} {file}:{line}"
-                            "{tags}{message}{namedfields}{color:reset}">();
+                            "{tags: *} {message}{namedfields: *}{color:reset}">();
     }
 };
 

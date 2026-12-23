@@ -261,7 +261,7 @@ TEST_SUITE("Config")
             CHECK(sink->formatted()
                   == Strings{ "E|pattern_thread|test_config.cpp|"
                               + std::to_string(line)
-                              + "| #net #db |all fields" });
+                              + "|#net #db|all fields" });
         }
 
         SUBCASE("function name")

@@ -196,14 +196,116 @@ TEST_SUITE("Pattern")
 
     TEST_CASE("tags field")
     {
-        CHECK(format<"{tags}">(make_event(LogLevel::Info, net_db))
-              == " #net #db ");
-        CHECK(format<"{line}{tags}{message}">(
-                  make_event(LogLevel::Info, net_db))
+        const auto tagged = make_event(LogLevel::Info, net_db);
+        const auto untagged = make_event(LogLevel::Info, no_tags);
+        CHECK(format<"{tags}">(tagged) == "#net #db");
+        CHECK(format<"{tags}">(untagged) == "");
+        CHECK(format<"{line}{tags: *} {message}">(tagged)
               == "42 #net #db hello world");
-        CHECK(format<"{line}{tags}{message}">(
-                  make_event(LogLevel::Info, no_tags))
+        CHECK(format<"{line}{tags: *} {message}">(untagged)
               == "42 hello world");
+    }
+
+    TEST_CASE("surround specs")
+    {
+        const NamedField fields[] = { { "id", int64_t{ 1 } } };
+        auto full = make_event(LogLevel::Info, net_db);
+        full.named_fields = fields;
+        const auto empty = make_event(LogLevel::Info, no_tags);
+
+        SUBCASE("text is only output around a value")
+        {
+            CHECK(format<"{line}{tags:*}">(full) == "42#net #db");
+            CHECK(format<"{line}{tags:*}">(empty) == "42");
+            CHECK(format<"{tags:* }{line}">(full) == "#net #db 42");
+            CHECK(format<"{tags:* }{line}">(empty) == "42");
+            CHECK(format<"{line}{tags: [*]}">(full) == "42 [#net #db]");
+            CHECK(format<"{line}{tags: [*]}">(empty) == "42");
+            CHECK(format<"{line}{namedfields: (with *)}">(full)
+                  == "42 (with id=1)");
+            CHECK(format<"{line}{namedfields: (with *)}">(empty) == "42");
+        }
+
+        SUBCASE("braces in the text are output as is")
+        {
+            CHECK(format<"{namedfields:{*}">(full) == "{id=1");
+        }
+
+        SUBCASE("special characters can be escaped")
+        {
+            CHECK(format<R"({line}{namedfields: fields\: *})">(full)
+                  == "42 fields: id=1");
+            CHECK(format<R"({line}{namedfields: fields\: *})">(empty) == "42");
+            CHECK(format<R"({namedfields:{*\}})">(full) == "{id=1}");
+            CHECK(format<R"({namedfields:\{*\}})">(full) == "{id=1}");
+            CHECK(format<R"({namedfields:\**\*})">(full) == "*id=1*");
+            CHECK(format<R"({namedfields:\\*\\})">(full) == R"(\id=1\)");
+            // An escaped backslash doesn't escape what comes after it
+            CHECK(format<R"({namedfields:\\\:*})">(full) == R"(\:id=1)");
+            // Without a raw string
+            CHECK(format<"{namedfields:fields\\: *}">(full)
+                  == "fields: id=1");
+
+            CHECK(format<R"(|{namedfields:\:*\}:<8}|)">(full)
+                  == "|:id=1}  |");
+            // }} after a field is still a literal }
+            CHECK(format<R"({namedfields:{*\}}}}{line})">(full)
+                  == "{id=1}}42");
+            // Backslashes outside of specs are left alone
+            CHECK(format<R"(\{line}\:{line})">(full) == R"(\42\:42)");
+        }
+
+        SUBCASE("alignment applies to the text and the value")
+        {
+            CHECK(format<"|{namedfields:[*]:<8}|">(full) == "|[id=1]  |");
+            CHECK(format<"|{namedfields:>8:[*]}|">(full) == "|  [id=1]|");
+            CHECK(format<"|{namedfields:[*]:<8}|">(empty) == "|        |");
+        }
+
+        SUBCASE("several fields in one pattern")
+        {
+            CHECK(format<"{line}{tags: *}{namedfields: *}">(full)
+                  == "42 #net #db id=1");
+            CHECK(format<"{line}{tags: *}{namedfields: *}">(empty) == "42");
+            CHECK(format<"{tags:<*>}{tags:(*)}{tags}{tags}">(full)
+                  == "<#net #db>(#net #db)#net #db#net #db");
+        }
+
+        SUBCASE("together with colors")
+        {
+            const std::string reset{ ColorCode::reset };
+            CHECK(format_colored<"{tags: [*]}{color:reset}">(full)
+                  == " [#net #db]" + reset);
+            CHECK(format_colored<"{tags: [*]}{color:reset}">(empty) == reset);
+        }
+
+        SUBCASE("parsing")
+        {
+            static_assert(parse_error<"{tags:*}{namedfields: [*]}">()
+                          == ParsingError::None);
+            static_assert(parse_error<"{tags:[*]:<20}{tags:<20:[*]}">()
+                          == ParsingError::None);
+            static_assert(parse_error<"{tags:[]}">()
+                          == ParsingError::InvalidSurroundSpec);
+            static_assert(parse_error<"{namedfields:**}">()
+                          == ParsingError::InvalidSurroundSpec);
+            // Only fields which can be empty support it
+            static_assert(parse_error<"{message:[*]}">()
+                          == ParsingError::InvalidFieldSpec);
+            static_assert(parse_error<R"({tags:\*})">()
+                          == ParsingError::InvalidSurroundSpec);
+            static_assert(parse_error<R"({tags:\n*})">()
+                          == ParsingError::InvalidEscape);
+            static_assert(parse_error<R"({tags:*\})">()
+                          == ParsingError::UnterminatedBrace);
+            static_assert(parse_error<"{tags:}">()
+                          == ParsingError::InvalidFieldSyntax);
+            static_assert(parse_error<"{tags::*}">()
+                          == ParsingError::InvalidFieldSyntax);
+            // An unescaped : ends the text
+            static_assert(parse_error<"{namedfields: fields: *}">()
+                          == ParsingError::InvalidFieldSyntax);
+        }
     }
 
     TEST_CASE("thread, function and line fields")
@@ -327,7 +429,7 @@ TEST_SUITE("Pattern")
     {
         const auto event = make_event(LogLevel::Error);
         CHECK(format<"[{date} {time:HMS}] {level:padded} {file}:{line} "
-                     "({thread}){tags}{message}">(event)
+                     "({thread}){tags: *} {message}">(event)
               == "[2026-11-22 16:08:09] ERROR main.cpp:42 (worker_1) #net #db "
                  "hello world");
     }
@@ -402,7 +504,7 @@ TEST_SUITE("Pattern")
                 { "u", uint64_t{ 7 } }, { "s", std::string_view{ "bob" } },
             };
             CHECK(format<"{namedfields}">(with_fields(fields))
-                  == " b=true, c=x, d=1.5, i=-3, u=7, s=bob ");
+                  == "b=true, c=x, d=1.5, i=-3, u=7, s=bob");
         }
 
         SUBCASE("ambiguous text is quoted and escaped")
@@ -411,45 +513,23 @@ TEST_SUITE("Pattern")
                 const NamedField fields[] = { { "s", text } };
                 return format<"{namedfields}">(with_fields(fields));
             };
-            CHECK(format_text("bob, admin=true") == R"( s="bob, admin=true" )");
-            CHECK(format_text("a b") == R"( s="a b" )");
-            CHECK(format_text("a,b") == R"( s="a,b" )");
-            CHECK(format_text("a=b") == R"( s="a=b" )");
-            CHECK(format_text(R"(say "hi" \o)") == R"( s="say \"hi\" \\o" )");
-            CHECK(format_text("a\nb\r\tc") == R"( s="a\nb\r\tc" )");
+            CHECK(format_text("bob, admin=true") == R"(s="bob, admin=true")");
+            CHECK(format_text("a b") == R"(s="a b")");
+            CHECK(format_text("a,b") == R"(s="a,b")");
+            CHECK(format_text("a=b") == R"(s="a=b")");
+            CHECK(format_text(R"(say "hi" \o)") == R"(s="say \"hi\" \\o")");
+            CHECK(format_text("a\nb\r\tc") == R"(s="a\nb\r\tc")");
             // A backslash alone isn't ambiguous
-            CHECK(format_text(R"(C:\dir)") == R"( s=C:\dir )");
-            CHECK(format_text("") == " s= ");
+            CHECK(format_text(R"(C:\dir)") == R"(s=C:\dir)");
+            CHECK(format_text("") == "s=");
 
             const NamedField fields[] = { { "c", ' ' } };
-            CHECK(format<"{namedfields}">(with_fields(fields)) == R"( c=" " )");
+            CHECK(format<"{namedfields}">(with_fields(fields)) == R"(c=" ")");
         }
 
-        SUBCASE("surrounded by spaces, or a single space without fields")
+        SUBCASE("no fields")
         {
-            const NamedField fields[] = { { "id", int64_t{ 1 } } };
-            CHECK(format<"{message}{namedfields}{line}">(with_fields(fields))
-                  == "hello world id=1 42");
-            event.named_fields = {};
-            CHECK(format<"{message}{namedfields}{line}">(event)
-                  == "hello world 42");
-        }
-
-        SUBCASE("alignment")
-        {
-            const NamedField fields[] = { { "id", int64_t{ 1 } } };
-            CHECK(format<"[{namedfields:<8}]">(event) == "[        ]");
-            CHECK(format<"[{namedfields:<8}]">(with_fields(fields))
-                  == "[ id=1   ]");
-            CHECK(format<"[{namedfields:>8}]">(with_fields(fields))
-                  == "[   id=1 ]");
-        }
-
-        SUBCASE("used more than once")
-        {
-            const NamedField fields[] = { { "id", int64_t{ 1 } } };
-            CHECK(format<"{namedfields}|{namedfields}">(with_fields(fields))
-                  == " id=1 | id=1 ");
+            CHECK(format<"{message}{namedfields}">(event) == "hello world");
         }
     }
 

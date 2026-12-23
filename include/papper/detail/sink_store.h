@@ -245,7 +245,7 @@ class SinkStore
             = nullptr; // null means all events pass through the filter
         _pattern_default = std::make_unique<PatternFormatter<
             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-            "{file}:{line}{tags}{message}{namedfields}{color:reset}">>();
+            "{file}:{line}{tags: *} {message}{namedfields: *}{color:reset}">>();
         _colors_default = ColorConfig{};
         _colors_enabled_default = true;
     };

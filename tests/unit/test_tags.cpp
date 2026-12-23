@@ -48,7 +48,7 @@ TEST_SUITE("TagSet")
         constexpr TagSet empty{};
         static_assert(empty.n_tags() == 0);
         static_assert(!empty.contains(net));
-        CHECK(empty.display_name_sv() == " ");
+        CHECK(empty.display_name_sv() == "");
     }
 
     TEST_CASE("TagSet from a single tag")
@@ -57,7 +57,7 @@ TEST_SUITE("TagSet")
         static_assert(tags.contains(net));
         static_assert(tags.contains(net.id()));
         static_assert(!tags.contains(db));
-        CHECK(tags.display_name_sv() == " #net ");
+        CHECK(tags.display_name_sv() == "#net");
     }
 
     TEST_CASE("combining tags with operator|")
@@ -70,10 +70,10 @@ TEST_SUITE("TagSet")
         static_assert(!tags.contains(unused));
 
         // Display name lists the tags in the order they were combined
-        CHECK(tags.display_name_sv() == " #net #db #ui ");
+        CHECK(tags.display_name_sv() == "#net #db #ui");
 
         constexpr TagSet reversed = ui | db | net;
-        CHECK(reversed.display_name_sv() == " #ui #db #net ");
+        CHECK(reversed.display_name_sv() == "#ui #db #net");
     }
 
     TEST_CASE("combining TagSet bundles")
@@ -84,16 +84,16 @@ TEST_SUITE("TagSet")
 
         static_assert(all.contains(net) && all.contains(db) && all.contains(ui)
                       && all.contains(unused));
-        CHECK(all.display_name_sv() == " #net #db #ui #unused ");
+        CHECK(all.display_name_sv() == "#net #db #ui #unused");
 
         // Combining with an empty bundle changes nothing
         constexpr TagSet with_empty = a | TagSet{};
-        CHECK(with_empty.display_name_sv() == " #net #db ");
+        CHECK(with_empty.display_name_sv() == "#net #db");
         static_assert(with_empty.contains(net) && with_empty.contains(db));
         constexpr TagSet empty_first = TagSet{} | a;
-        CHECK(empty_first.display_name_sv() == " #net #db ");
+        CHECK(empty_first.display_name_sv() == "#net #db");
         constexpr TagSet both_empty = TagSet{} | TagSet{};
-        CHECK(both_empty.display_name_sv() == " ");
+        CHECK(both_empty.display_name_sv() == "");
     }
 
     TEST_CASE("the maximum number of tags can be combined")
@@ -111,8 +111,8 @@ TEST_SUITE("TagSet")
         static_assert(tags.contains(t7));
         static_assert(tags.contains(t15));
         static_assert(!tags.contains(net));
-        CHECK(tags.display_name_sv().starts_with(" #t0 #t1 "));
-        CHECK(tags.display_name_sv().ends_with("#t14 #t15 "));
+        CHECK(tags.display_name_sv().starts_with("#t0 #t1 "));
+        CHECK(tags.display_name_sv().ends_with("#t14 #t15"));
     }
 
 } // TEST_SUITE("TagSet")

@@ -57,12 +57,6 @@ inline void append_field_text(std::string& out, const std::string_view text)
 inline void append_named_fields(std::string& out,
                                 const std::span<const NamedField> fields)
 {
-    out += ' ';
-    if (fields.empty())
-    {
-        return;
-    }
-
     bool is_first = true;
     for (const NamedField& field : fields)
     {
@@ -94,8 +88,6 @@ inline void append_named_fields(std::string& out,
             },
             field.value);
     }
-
-    out += ' ';
 }
 
 }

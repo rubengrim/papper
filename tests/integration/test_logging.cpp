@@ -339,7 +339,7 @@ TEST_SUITE("Logging")
     TEST_CASE("tags")
     {
         auto sink = make_only_sink();
-        sink->set_pattern<"{tags}{message}">();
+        sink->set_pattern<"{tags:* }{message}">();
 
         PAPPER_INFO(tag_net, "single tag");
         PAPPER_INFO(tag_net | tag_db, "two tags {}", 2);
@@ -353,21 +353,21 @@ TEST_SUITE("Logging")
         CHECK(events[0].message == "single tag");
         CHECK(events[0].tags->contains(tag_net));
         CHECK_FALSE(events[0].tags->contains(tag_db));
-        CHECK(events[0].formatted == " #net single tag");
+        CHECK(events[0].formatted == "#net single tag");
 
         CHECK(events[1].message == "two tags 2");
         CHECK(events[1].tags->contains(tag_net));
         CHECK(events[1].tags->contains(tag_db));
-        CHECK(events[1].formatted == " #net #db two tags 2");
+        CHECK(events[1].formatted == "#net #db two tags 2");
 
         CHECK(events[2].level == LogLevel::Error);
         CHECK(events[2].message == "three tags x 3");
         CHECK(events[2].tags->contains(tag_ui));
-        CHECK(events[2].formatted == " #net #db #ui three tags x 3");
+        CHECK(events[2].formatted == "#net #db #ui three tags x 3");
 
         CHECK(events[3].message == "no tags");
         CHECK_FALSE(events[3].tags->contains(tag_net));
-        CHECK(events[3].formatted == " no tags");
+        CHECK(events[3].formatted == "no tags");
     }
 
     TEST_CASE("source location")

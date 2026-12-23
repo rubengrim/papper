@@ -63,20 +63,15 @@ class Tag
 class TagSet
 {
   public:
-    consteval TagSet()
-    {
-        push_char_to_display_name(' ');
-    }
+    consteval TagSet() {}
 
     consteval TagSet(const Tag& tag) : _tag_ids{ tag.id() }, _n_tags{ 1 }
     {
-        push_char_to_display_name(' ');
         push_char_to_display_name(PAPPER_TAG_MARKER);
         for (char c : tag.name())
         {
             push_char_to_display_name(c);
         }
-        push_char_to_display_name(' ');
     }
 
     consteval void push_char_to_display_name(char c)
@@ -160,8 +155,11 @@ consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs)
         result._n_tags++;
     }
 
-    // lhs already ends with a space, so skip the one rhs starts with
-    result.push_to_display_name(rhs.display_name_sv().substr(1));
+    if (lhs._n_tags > 0 && rhs._n_tags > 0)
+    {
+        result.push_char_to_display_name(' ');
+    }
+    result.push_to_display_name(rhs.display_name_sv());
 
     return result;
 }

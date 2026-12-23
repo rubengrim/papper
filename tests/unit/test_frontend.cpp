@@ -163,9 +163,9 @@ TEST_SUITE("Frontend")
                                   field("b", 123456789123456ms),
                                   field("s", str),
                                   field("d", 123456789123457ms))
-              == "8| i=1, a=250ms, c=x, b=123456789123456ms, s=hello, "
-                 "d=123456789123457ms ");
-        CHECK(decode_named_fields(8) == "8| ");
+              == "8|i=1, a=250ms, c=x, b=123456789123456ms, s=hello, "
+                 "d=123456789123457ms");
+        CHECK(decode_named_fields(8) == "8|");
     }
 
     TEST_CASE("get_decoding_fn selects arguments based on whether tags are "

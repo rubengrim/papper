@@ -17,11 +17,12 @@
 
 int main()
 {
-    // constexpr papper::Tag tag1{ "tag1" };
-    // constexpr papper::Tag tag2{ "tag2" };
-    // constexpr papper::Tag tag3{ "tag3" };
-    papper::set_pattern<"{time:HMS }">();
+    constexpr papper::Tag tag1{ "life" };
+    constexpr papper::Tag tag2{ "kind" };
+    constexpr papper::Tag tag3{ "tag3" };
+    papper::set_pattern<
+        "{time}{tags: tags\\: \\{*\\}} {message}{namedfields: [*]}">();
 
-    PAPPER_TRACE("msg {}", 1, papper::field("namn", "ruben"));
+    PAPPER_TRACE(tag1 | tag2, "msg {}", 1, papper::field("namn", "ruben"));
     PAPPER_TRACE("msg {}", 1);
 }
