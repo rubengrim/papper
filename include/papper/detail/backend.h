@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <span>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
@@ -19,6 +20,7 @@
 #include "papper/detail/control_event.h"
 #include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
+#include "papper/detail/field.h"
 #include "papper/detail/frontend.h"
 #include "papper/detail/globals.h"
 #include "papper/detail/queue.h"
@@ -358,18 +360,22 @@ class Backend
             = sizeof(EventHeader) + header.payload_size;
 
         _log_message_formatting_buffer.clear();
+        _named_field_formatting_buffer.clear();
+        std::span<NamedField> named_fields;
         header.static_data->decoding_fn(_log_message_formatting_buffer,
+                                        _named_field_formatting_buffer,
+                                        named_fields,
                                         buffer);
 
         LogEventData event_data = {
             .level = header.static_data->level,
             .tags = header.static_data->tags,
             .thread_name = context->get_name(),
-            .timestamp
-            = _clock.timestamp_to_local_system_time(header.timestamp),
+            .timepoint = _clock.raw_timestamp_to_wall_time(header.timestamp),
             .filename = header.static_data->location.file_name(),
             .function_name = header.static_data->location.function_name(),
             .linenumber = header.static_data->location.line(),
+            .named_fields = named_fields,
             .message = _log_message_formatting_buffer,
         };
 
@@ -645,6 +651,7 @@ class Backend
         _exclusive_tags;
     Clock _clock;
     std::string _log_message_formatting_buffer;
+    std::string _named_field_formatting_buffer;
     std::chrono::nanoseconds _flush_interval = std::chrono::seconds{ 2 };
     std::chrono::nanoseconds _clock_resync_interval
         = std::chrono::milliseconds{ 200 };

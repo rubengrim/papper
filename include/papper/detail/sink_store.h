@@ -17,9 +17,9 @@ namespace papper::detail
 {
 
 template <typename... SinkTs>
-requires(std::derived_from<SinkTs, Sink>&&...) inline std::
-    bitset<PAPPER_MAX_NUM_SINKS> pack_sinks_into_id_mask(
-        std::shared_ptr<SinkTs>... sinks)
+    requires(std::derived_from<SinkTs, Sink> && ...)
+inline std::bitset<PAPPER_MAX_NUM_SINKS>
+pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
 {
     std::bitset<PAPPER_MAX_NUM_SINKS> mask = 0;
     const std::bitset<PAPPER_MAX_NUM_SINKS> one{ 1 };
@@ -43,8 +43,9 @@ class SinkStore
 
     // Can be called by any thread
     template <typename SinkT, typename... ConstructionArgs>
-    requires std::derived_from<SinkT, Sink> std::shared_ptr<SinkT>
-    get_or_create_sink(std::string_view name, ConstructionArgs... args)
+        requires std::derived_from<SinkT, Sink>
+    std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
+                                              ConstructionArgs... args)
     {
         std::lock_guard<std::mutex> guard{ _modify_lock };
 
@@ -244,7 +245,7 @@ class SinkStore
             = nullptr; // null means all events pass through the filter
         _pattern_default = std::make_unique<PatternFormatter<
             "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-            "{file}:{line} {tags}{message}{color:reset}"> >();
+            "{file}:{line}{tags}{message}{namedfields}{color:reset}">>();
         _colors_default = ColorConfig{};
         _colors_enabled_default = true;
     };

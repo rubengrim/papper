@@ -1,27 +1,200 @@
 #pragma once
 
 #include <atomic>
+#include <concepts>
 #include <cstdint>
 #include <cstring>
-#include <source_location>
+#include <iostream>
+#include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 
 #include <fmt/compile.h>
 #include <fmt/format.h>
+#include <utility>
 
 #include "papper/codec.h"
 #include "papper/detail/control_event.h"
 #include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
+#include "papper/detail/field.h"
 #include "papper/detail/queue.h"
 #include "papper/detail/static_ref.h"
 #include "papper/detail/time.h"
 #include "papper/tag.h"
 
+/* Thread context/queue handling, log macro implementation and argument
+ * decoding */
+
 namespace papper::detail
 {
+
+template <typename T>
+inline constexpr bool is_named_field_v = false;
+template <typename T>
+inline constexpr bool is_named_field_v<NamedFieldArg<T>> = true;
+
+// Whether no regular format argument comes after a named field argument
+template <typename... Args>
+consteval bool named_fields_come_last()
+{
+    [[maybe_unused]] bool found_field = false;
+    bool in_order = true;
+    ((is_named_field_v<Args> ? void(found_field = true)
+                             : void(in_order = in_order && !found_field)),
+     ...);
+    return in_order;
+}
+
+// Whether a decoded field value has to be formatted into a string, because
+// NamedField's variant can't hold it directly
+template <typename T>
+inline constexpr bool is_formatted_field_value_v
+    = !std::is_arithmetic_v<T> && !std::is_same_v<T, std::string_view>;
+
+template <typename T>
+void convert_to_named_field(const DecodedNamedFieldArg<T>& arg,
+                            NamedField* fields, const size_t field_idx,
+                            std::string& named_field_format_buffer,
+                            size_t* format_buffer_start_idxs,
+                            size_t* format_buffer_lengths)
+{
+    fields[field_idx].name = arg.name;
+
+    if constexpr (is_formatted_field_value_v<T>)
+    {
+        // Format the field value into the buffer, and save the start index and
+        // length of the field, so a string_view can be created from it later
+        const size_t field_start_idx = named_field_format_buffer.size();
+        fmt::format_to(std::back_inserter(named_field_format_buffer),
+                       FMT_COMPILE("{}"),
+                       arg.value);
+        const size_t field_length
+            = named_field_format_buffer.size() - field_start_idx;
+        format_buffer_start_idxs[field_idx] = field_start_idx;
+        format_buffer_lengths[field_idx] = field_length;
+    }
+    // char must be checked before the integral types, since it is one itself
+    else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, char>)
+    {
+        fields[field_idx].value = arg.value;
+    }
+    else if constexpr (std::floating_point<T>)
+    {
+        fields[field_idx].value = (double)arg.value;
+    }
+    else if constexpr (std::signed_integral<T>)
+    {
+        fields[field_idx].value = (int64_t)arg.value;
+    }
+    else if constexpr (std::unsigned_integral<T>)
+    {
+        fields[field_idx].value = (uint64_t)arg.value;
+    }
+    else
+    {
+        static_assert(std::is_same_v<T, std::string_view>);
+        fields[field_idx].value = arg.value;
+    }
+}
+
+// Formats log arguments into the output buffer
+template <typename CompiledFmtStr, typename... Args>
+auto decode_and_format(std::string& formatted_message,
+                       std::string& named_field_format_buffer,
+                       std::span<NamedField>& named_fields,
+                       const std::byte*& args_data)
+{
+    constexpr size_t n_args = sizeof...(Args);
+    // Count the number of field args, i.e. of type NamedFieldArg<T>
+    constexpr size_t n_field_args
+        = (0 + ... + (is_named_field_v<Args> ? 1 : 0));
+    constexpr size_t n_format_args = n_args - n_field_args;
+
+    constexpr bool fields_come_last = named_fields_come_last<Args...>();
+    static_assert(fields_come_last,
+                  "A regular format argument was passed after a named "
+                  "field argument (papper::field()). Any named field "
+                  "arguments must come last when calling the log macro.");
+
+    // Decode arguments into tuple
+    std::tuple<typename Codec<Args>::DecodedT...> args;
+    std::apply(
+        [&](auto&... arg) { (Codec<Args>::decode(args_data, arg), ...); },
+        args);
+
+    // If the order is wrong the static_assert above has already failed. The
+    // rest is skipped so the compiler doesn't bury that message in other
+    // errors
+    if constexpr (fields_come_last)
+    {
+        [&formatted_message, &args]<size_t... I>(std::index_sequence<I...>) {
+            return fmt::format_to(std::back_inserter(formatted_message),
+                                  CompiledFmtStr{},
+                                  std::get<I>(args)...);
+        }(std::make_index_sequence<n_format_args>());
+    }
+
+    if constexpr (fields_come_last && n_field_args > 0)
+    {
+        // Named fields that need to be formatted to strings are formatted
+        // directly into named_field_format_buffer one after another. Since
+        // that buffer may be reallocated as more fields are placed into it, we
+        // can't build string_views pointing into the buffer directly. Instead
+        // we save the start index and length of each field and build the
+        // actual string_views in a second pass once all fields have been
+        // formatted
+        size_t format_buffer_start_idxs[n_field_args] = { 0 };
+        size_t format_buffer_lengths[n_field_args] = { 0 };
+
+        static NamedField fields[n_field_args];
+        size_t field_idx = 0;
+
+        // Convert every field arg into a NamedField and store in fields
+        //
+        // Some fields will be formatted to string here
+        [&]<size_t... Is>(std::index_sequence<Is...>) {
+            (convert_to_named_field(std::get<n_format_args + Is>(args),
+                                    fields,
+                                    field_idx++,
+                                    named_field_format_buffer,
+                                    format_buffer_start_idxs,
+                                    format_buffer_lengths),
+             ...);
+        }(std::make_index_sequence<n_field_args>());
+
+        // Build a string_view pointing into named_field_format_buffer for
+        // every named field that was formatted into a string
+        [&]<size_t... Is>(std::index_sequence<Is...>) {
+            (
+                [&] {
+                    using Arg = std::tuple_element_t<n_format_args + Is,
+                                                     decltype(args)>;
+                    if constexpr (is_formatted_field_value_v<
+                                      decltype(Arg::value)>)
+                    {
+                        fields[Is].value = std::string_view{
+                            named_field_format_buffer.data()
+                                + format_buffer_start_idxs[Is],
+                            format_buffer_lengths[Is]
+                        };
+                    }
+                }(),
+                ...);
+        }(std::make_index_sequence<n_field_args>());
+
+        // fields is static so this span is valid until the next call to
+        // decode_and_format with the same template params
+        named_fields = std::span{ fields, n_field_args };
+    }
+    else
+    {
+        named_fields = {};
+    }
+}
 
 // Called when initializing the thread queues
 // A queue must at the very least be able to hold a single control
@@ -42,41 +215,6 @@ inline size_t clamp_queue_capacity(const size_t capacity)
 
     return capacity;
 }
-
-template <typename T>
-using decoded_t = typename Codec<T>::DecodedT;
-
-// Formats log arguments into the output buffer
-// Returns void but is marked auto so clangd can't skip it and lose in-editor
-// format string/argument validation
-template <typename CompiledFmtStr, typename... Args>
-auto decode_and_format(std::string& out, const std::byte*& args_data)
-{
-    std::tuple<decoded_t<Args>...> args;
-
-    // Decode arguments into tuple
-    std::apply(
-        [&](auto&... arg) { (Codec<Args>::decode(args_data, arg), ...); },
-        args);
-
-    std::apply(
-        [&](auto&... v) {
-            return fmt::format_to(
-                std::back_inserter(out), CompiledFmtStr{}, v...);
-        },
-        args);
-}
-
-template <typename CompiledFmtStr, typename... Args>
-struct DecodingFunction
-{
-    static constexpr auto value = &decode_and_format<CompiledFmtStr, Args...>;
-};
-
-// Wrapper so that decode_and_format can be specialized from a macro
-template <typename CompiledFmtStr, typename... Args>
-DecodingFunction<CompiledFmtStr, std::remove_cvref_t<Args>...>
-get_decoding_function(CompiledFmtStr, Args&&...);
 
 // Small wrapper around a byte array, how many bytes it contains, and how much
 // has been read from it
@@ -299,7 +437,7 @@ inline ControlEventResult push_control_event(const ControlEventType type,
         = context->get_ctrl_event_status();
     status->store(ThreadControlEventStatus::InQueue,
                   std::memory_order_release);
-    Codec<StaticDataRef<std::atomic<ThreadControlEventStatus> > >::encode(
+    Codec<StaticDataRef<std::atomic<ThreadControlEventStatus>>>::encode(
         buffer, StaticDataRef(status), sizeof(void*));
 
     q.commit_write(write.new_write_pos);
@@ -383,7 +521,7 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
     {
         total_args_size
             = (push_to_store(
-                   Codec<std::remove_cvref_t<Args> >::encoded_size(args))
+                   Codec<std::remove_cvref_t<Args>>::encoded_size(args))
                + ...);
     }
     size_t header_plus_args_size = total_args_size + sizeof(EventHeader);
@@ -435,7 +573,7 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
         }
     }
 
-    Codec<StaticDataRef<const CallSiteStaticData> >::encode(
+    Codec<StaticDataRef<const CallSiteStaticData>>::encode(
         buffer, StaticDataRef(static_event_data), sizeof(CallSiteStaticData*));
     Codec<uint64_t>::encode(buffer, timestamp, sizeof(uint64_t));
     Codec<size_t>::encode(buffer, total_args_size, sizeof(size_t));
@@ -445,7 +583,7 @@ constexpr void push_log_event(const CallSiteStaticData* static_event_data,
         = [&buffer, &size_store, &size_store_idx]<typename ArgT>(
               const ArgT& arg) {
               const size_t size = size_store[size_store_idx++];
-              Codec<std::remove_cvref_t<ArgT> >::encode(buffer, arg, size);
+              Codec<std::remove_cvref_t<ArgT>>::encode(buffer, arg, size);
           };
     (encode_arg(args), ...);
 
@@ -493,6 +631,12 @@ void resolve_args_and_push_event(const CallSiteStaticData& static_data)
     push_log_event<Blocking>(&static_data);
 }
 
+template <typename CompiledFmtStr, typename... Args>
+struct DecodingFunction
+{
+    static constexpr auto value = &decode_and_format<CompiledFmtStr, Args...>;
+};
+
 // This is only declared, and never called
 //
 // It is used together with decltype to get the correct DecodingFunction, which
@@ -502,7 +646,7 @@ template <bool HasTags, typename CompileFmtStr, typename First,
 auto get_decoding_fn(CompileFmtStr, First&&, Rest&&...) -> std::conditional_t<
     HasTags, DecodingFunction<CompileFmtStr, std::remove_cvref_t<Rest>...>,
     DecodingFunction<CompileFmtStr, std::remove_cvref_t<First>,
-                     std::remove_cvref_t<Rest>...> >;
+                     std::remove_cvref_t<Rest>...>>;
 
 // Specialization for log calls with no tags and no format args, only a format
 // string

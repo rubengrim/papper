@@ -84,7 +84,7 @@ class Sink
         set_pattern(
             std::make_unique<detail::PatternFormatter<PatternStr,
                                                       MaxFields,
-                                                      MaxFmtStrLen> >());
+                                                      MaxFmtStrLen>>());
     }
 
     void set_colors(const ColorConfig& colors)

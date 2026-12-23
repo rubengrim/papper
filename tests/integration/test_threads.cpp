@@ -125,9 +125,9 @@ TEST_CASE("events of a thread are timestamped in order")
         REQUIRE(std::sscanf(e.message.c_str(), "%d", &t) == 1);
         if (last.contains(t))
         {
-            REQUIRE(e.timestamp >= last[t]);
+            REQUIRE(e.timepoint.utc_time >= last[t]);
         }
-        last[t] = e.timestamp;
+        last[t] = e.timepoint.utc_time;
     }
 }
 

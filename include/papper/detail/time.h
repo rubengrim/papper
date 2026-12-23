@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "papper/time_point.h"
 #include "platform.h"
 
 #if defined(PAPPER_X86)
@@ -320,18 +321,20 @@ class Clock
         else
             day_diff = local.tm_yday - utc.tm_yday;
 
-        _utc_offset_ns
+        const int64_t utc_offset_ns
             = 1'000'000'000LL
               * (day_diff * 86400L + (local.tm_hour - utc.tm_hour) * 3600L
                  + (local.tm_min - utc.tm_min) * 60L
                  + (local.tm_sec - utc.tm_sec));
+
+        _utc_offset = std::chrono::nanoseconds{ utc_offset_ns };
     }
 
     void sync_to_system_clock()
     {
         uint64_t tsc1;
         uint64_t tsc2;
-        std::chrono::system_clock::time_point t;
+        std::chrono::sys_time<std::chrono::nanoseconds> t;
 
         tsc1 = read_tsc();
         t = std::chrono::system_clock::now();
@@ -343,17 +346,17 @@ class Clock
         _sync_point = SyncPoint{ .ts = avg, .system_time = t };
     }
 
-    // Convert timestamp (ticks since system startup) to local wall clock time
-    std::chrono::sys_time<std::chrono::nanoseconds>
-    timestamp_to_local_system_time(const uint64_t ts)
+    // Convert timestamp (ticks since system startup) to wall clock time
+    TimePoint raw_timestamp_to_wall_time(const uint64_t ts)
     {
-        double ns_since_sync
-            = _ns_per_tick * (double)((int64_t)(ts - _sync_point.ts));
+        int64_t ns_since_sync
+            = (int64_t)(_ns_per_tick
+                        * (double)((int64_t)(ts - _sync_point.ts)));
 
-        return std::chrono::time_point_cast<std::chrono::nanoseconds>(
-                   _sync_point.system_time)
-               + std::chrono::nanoseconds((int64_t)ns_since_sync
-                                          + _utc_offset_ns);
+        return TimePoint{ .utc_time
+                          = _sync_point.system_time
+                            + std::chrono::nanoseconds(ns_since_sync),
+                          .utc_offset = _utc_offset };
     }
 
     double to_ns(uint64_t ts) const
@@ -373,11 +376,11 @@ class Clock
     struct SyncPoint
     {
         uint64_t ts;
-        std::chrono::system_clock::time_point system_time;
+        std::chrono::sys_time<std::chrono::nanoseconds> system_time;
     };
 
     SyncPoint _sync_point;
-    int64_t _utc_offset_ns;
+    std::chrono::nanoseconds _utc_offset;
     double _ns_per_tick;
 };
 

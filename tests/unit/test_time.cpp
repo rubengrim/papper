@@ -6,9 +6,11 @@
 #include <thread>
 
 #include "papper/detail/time.h"
+#include "papper/time_point.h"
 
 using papper::detail::Clock;
 using papper::detail::read_tsc;
+using papper::TimePoint;
 
 namespace
 {
@@ -68,19 +70,35 @@ TEST_SUITE("Time")
         CHECK(measured_ns == doctest::Approx(wall_ns).epsilon(0.05));
     }
 
-    TEST_CASE("Clock converts tsc timestamps to local wall clock time")
+    TEST_CASE("Clock converts tsc timestamps to UTC wall clock time")
     {
         Clock clock;
         REQUIRE(clock.init());
 
         using namespace std::chrono;
-        const auto expected = time_point_cast<nanoseconds>(system_clock::now())
-                              + local_utc_offset();
-        const auto converted
-            = clock.timestamp_to_local_system_time(read_tsc());
+        const auto expected
+            = time_point_cast<nanoseconds>(system_clock::now());
+        const auto converted = clock.raw_timestamp_to_wall_time(read_tsc());
 
-        const auto diff = converted - expected;
+        const auto diff = converted.utc_time - expected;
         CHECK(abs(duration_cast<milliseconds>(diff).count()) < 50);
+        CHECK(converted.utc_offset == local_utc_offset());
+    }
+
+    TEST_CASE("TimePoint applies the UTC offset only for local time")
+    {
+        using namespace std::chrono;
+        const sys_time<nanoseconds> utc
+            = sys_days{ year{ 2026 } / December / 22 } + hours{ 23 };
+
+        for (const minutes offset :
+             { minutes{ 0 }, minutes{ 120 }, minutes{ -210 } })
+        {
+            CAPTURE(offset.count());
+            const TimePoint timepoint{ .utc_time = utc, .utc_offset = offset };
+            CHECK(timepoint.utc_time == utc);
+            CHECK(timepoint.in_local_time() == utc + offset);
+        }
     }
 
     TEST_CASE("Clock conversion is monotonic and tracks elapsed time")
@@ -93,8 +111,8 @@ TEST_SUITE("Time")
         std::this_thread::sleep_for(milliseconds(20));
         const uint64_t t2 = read_tsc();
 
-        const auto c1 = clock.timestamp_to_local_system_time(t1);
-        const auto c2 = clock.timestamp_to_local_system_time(t2);
+        const auto c1 = clock.raw_timestamp_to_wall_time(t1).utc_time;
+        const auto c2 = clock.raw_timestamp_to_wall_time(t2).utc_time;
         CHECK(c2 > c1);
         CHECK(c2 - c1 >= milliseconds(19));
         CHECK(c2 - c1 < milliseconds(500));
@@ -111,8 +129,9 @@ TEST_SUITE("Time")
         clock.sync_to_system_clock();
         const uint64_t after = read_tsc();
 
-        const auto c_before = clock.timestamp_to_local_system_time(before);
-        const auto c_after = clock.timestamp_to_local_system_time(after);
+        const auto c_before
+            = clock.raw_timestamp_to_wall_time(before).utc_time;
+        const auto c_after = clock.raw_timestamp_to_wall_time(after).utc_time;
         CHECK(c_before < c_after);
         CHECK(c_after - c_before >= milliseconds(9));
     }

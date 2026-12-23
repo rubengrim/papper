@@ -99,8 +99,8 @@ class TagPredicate : public FilterExpressionBase
 {
   public:
     template <typename... Ts>
-    requires((std::is_same_v<Ts, Tag>) && ...) constexpr
-        TagPredicate(const Ts&... tags)
+        requires((std::is_same_v<Ts, Tag>) && ...)
+    constexpr TagPredicate(const Ts&... tags)
     {
         ((_tag_ids[_n_tags++] = tags.id()), ...);
     }
@@ -119,7 +119,7 @@ class TagPredicateAnyOf : public TagPredicate
     {
         for (size_t i = 0; i < _n_tags; i++)
         {
-            if (event.tags.contain(_tag_ids[i]))
+            if (event.tags.contains(_tag_ids[i]))
             {
                 return true;
             }
@@ -138,7 +138,7 @@ class TagPredicateAllOf : public TagPredicate
     {
         for (size_t i = 0; i < _n_tags; i++)
         {
-            if (!event.tags.contain(_tag_ids[i]))
+            if (!event.tags.contains(_tag_ids[i]))
             {
                 return false;
             }
@@ -157,7 +157,7 @@ class TagPredicateNoneOf : public TagPredicate
     {
         for (size_t i = 0; i < _n_tags; i++)
         {
-            if (event.tags.contain(_tag_ids[i]))
+            if (event.tags.contains(_tag_ids[i]))
             {
                 return false;
             }

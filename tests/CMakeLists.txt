@@ -49,6 +49,7 @@ add_executable(papper-unit-tests
   unit/test_pattern.cpp
   unit/test_color.cpp
   unit/test_time.cpp
+  unit/test_time_format.cpp
   unit/test_diagnostics.cpp
   unit/test_frontend.cpp
 )

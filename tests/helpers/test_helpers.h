@@ -51,7 +51,7 @@ struct CapturedEvent
     // pointer is safe
     const papper::TagSet* tags;
     std::string thread_name;
-    std::chrono::sys_time<std::chrono::nanoseconds> timestamp;
+    papper::TimePoint timepoint;
     std::string filename;
     std::string function_name;
     uint32_t line;
@@ -81,7 +81,7 @@ class TestSink final : public papper::Sink
             .level = event.level,
             .tags = &event.tags,
             .thread_name = std::string{ event.thread_name },
-            .timestamp = event.timestamp,
+            .timepoint = event.timepoint,
             .filename = std::string{ event.filename },
             .function_name = std::string{ event.function_name },
             .line = event.linenumber,
@@ -419,16 +419,11 @@ class BackendStaller
     std::thread _thread;
 };
 
-// Local time as papper's timestamps report it (papper stores the local wall
-// clock time in a sys_time)
-inline std::chrono::sys_time<std::chrono::nanoseconds> local_now()
+// Current UTC time with the precision papper's time points use
+inline std::chrono::sys_time<std::chrono::nanoseconds> utc_now()
 {
-    const std::time_t t = std::time(nullptr);
-    std::tm local{};
-    localtime_r(&t, &local);
     return std::chrono::time_point_cast<std::chrono::nanoseconds>(
-               std::chrono::system_clock::now())
-           + std::chrono::seconds{ local.tm_gmtoff };
+        std::chrono::system_clock::now());
 }
 
 } // namespace papper_test

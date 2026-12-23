@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,8 +42,29 @@ std::string decode_and_format_args(CompiledFmt, const Args&... args)
     const std::vector<std::byte> buffer = encode_args(args...);
     const std::byte* ptr = buffer.data();
     std::string out;
-    decode_and_format<CompiledFmt, Args...>(out, ptr);
+    std::string field_buffer;
+    std::span<NamedField> fields;
+    decode_and_format<CompiledFmt, Args...>(out, field_buffer, fields, ptr);
+    CHECK(fields.empty());
     CHECK(ptr == buffer.data() + buffer.size());
+    return out;
+}
+
+// Returns the message and the named fields as text, separated by a |
+template <typename... Args>
+std::string decode_named_fields(const Args&... args)
+{
+    const std::vector<std::byte> buffer = encode_args(args...);
+    const std::byte* ptr = buffer.data();
+    std::string out;
+    std::string field_buffer;
+    std::span<NamedField> fields;
+    constexpr auto fmt_str = PAPPER_COMPILE_STRING("{}");
+    decode_and_format<std::remove_const_t<decltype(fmt_str)>, Args...>(
+        out, field_buffer, fields, ptr);
+    CHECK(ptr == buffer.data() + buffer.size());
+    out += '|';
+    append_named_fields(out, fields);
     return out;
 }
 
@@ -117,12 +139,33 @@ TEST_SUITE("Frontend")
             const std::vector<std::byte> buffer = encode_args(7);
             const std::byte* ptr = buffer.data();
             std::string out = "x=";
+            std::string field_buffer;
+            std::span<NamedField> fields;
             // GCC doesn't allow PAPPER_COMPILE_STRING directly inside decltype
             constexpr auto fmt_str = PAPPER_COMPILE_STRING("{}");
             decode_and_format<std::remove_const_t<decltype(fmt_str)>, int>(
-                out, ptr);
+                out, field_buffer, fields, ptr);
             CHECK(out == "x=7");
         }
+    }
+
+    TEST_CASE("decode_and_format converts named fields")
+    {
+        using namespace std::chrono_literals;
+        const std::string str = "hello";
+
+        // Enough text for the formatting buffer to be reallocated in between
+        // fields
+        CHECK(decode_named_fields(8,
+                                  field("i", 1),
+                                  field("a", 250ms),
+                                  field("c", 'x'),
+                                  field("b", 123456789123456ms),
+                                  field("s", str),
+                                  field("d", 123456789123457ms))
+              == "8| i=1, a=250ms, c=x, b=123456789123456ms, s=hello, "
+                 "d=123456789123457ms ");
+        CHECK(decode_named_fields(8) == "8| ");
     }
 
     TEST_CASE("get_decoding_fn selects arguments based on whether tags are "
@@ -162,12 +205,12 @@ TEST_SUITE("Frontend")
 
         constexpr TagSet from_tag
             = get_tag_bundle<true>([]() -> const Tag& { return tag; });
-        static_assert(from_tag.contain(tag));
+        static_assert(from_tag.contains(tag));
 
         constexpr TagSet empty
             = get_tag_bundle<false>([]() { return "a format string"; });
-        static_assert(!empty.contain(tag));
-        CHECK(empty.display_name_sv().empty());
+        static_assert(!empty.contains(tag));
+        CHECK(empty.n_tags() == 0);
 
         static_assert(
             get_fmt_str<false>([] { return "first"; }, [] { return "second"; })
@@ -214,7 +257,7 @@ TEST_SUITE("Frontend")
               == "Callback");
         CHECK(std::string_view{ control_event_type_to_string(
                   ControlEventType::SleepDuration) }
-              == "BackendSleepDuration");
+              == "SleepDuration");
     }
 
     TEST_CASE("ThreadContext")

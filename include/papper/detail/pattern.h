@@ -15,7 +15,9 @@
 #include <fmt/format.h>
 
 #include "papper/color.h"
+#include "papper/detail/field_format.h"
 #include "papper/detail/static_string.h"
+#include "papper/detail/time_format.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
 
@@ -26,6 +28,7 @@ enum class PatternFieldType
 {
     Level,
     Tags,
+    NamedFields,
     ThreadName,
     Date,
     Time,
@@ -46,7 +49,7 @@ enum class PatternFieldSpec
     DateMDY,      // 11-22-2026
     DateYMDSlash, // 2026/11/22
     DateMDYSlash, // 11/22/2026
-    TimeNS,       // Raw nanosecond timestamp
+    TimeNS,       // Raw nanosecond UTC timestamp
     TimeHMS,      // 16:08:09
     TimeHMSus,    // 16:08:09.796341
     TimeHMSns,    // 16:08:09.796341126
@@ -119,6 +122,16 @@ get_and_validate_field(const std::string_view field_name,
     if (field_name == "tags")
     {
         field.type = PatternFieldType::Tags;
+        if (spec == "")
+        {
+            field.spec = PatternFieldSpec::None;
+            return {};
+        }
+        return ParsingError::InvalidFieldSpec;
+    }
+    if (field_name == "namedfields")
+    {
+        field.type = PatternFieldType::NamedFields;
         if (spec == "")
         {
             field.spec = PatternFieldSpec::None;
@@ -557,89 +570,58 @@ consteval auto parse_pattern(bool ignore_color_fields)
     return result;
 }
 
-// Updates the HMS part of the time arg only when it should change (around once
-// a second), and calculates microsecond/nanosecond parts as needed
+// Splits the time into its HMS part and, depending on spec, its
+// microsecond/nanosecond part
 template <PatternField Field>
-inline auto process_HMS_time_arg(
-    const std::chrono::sys_time<std::chrono::nanoseconds>& arg)
+inline auto process_HMS_time_arg(const TimePoint& timepoint)
 {
-    static constinit std::string HMS_part = "";
-    static constinit auto last_update
-        = std::chrono::sys_time<std::chrono::seconds>(
-            std::chrono::seconds(-1));
+    const std::string_view HMS_part = get_hms_text<TimeZone::Local>(timepoint);
 
-    // Once the second-part of the arg doesn't match the second-part of the
-    // last time we updated, update/reformat the HMS-part
-    const auto arg_s = std::chrono::floor<std::chrono::seconds>(arg);
-    if (arg_s != last_update)
-    {
-        HMS_part.clear();
-        fmt::format_to(std::back_inserter(HMS_part), "{:%H:%M:%S}", arg_s);
-        last_update = arg_s;
-    }
-
-    // Depending on spec, add the us or ns part to the output
     if constexpr (Field.spec == PatternFieldSpec::TimeHMS)
     {
         return std::make_tuple(HMS_part);
     }
     else if constexpr (Field.spec == PatternFieldSpec::TimeHMSus)
     {
-        uint64_t us_part
-            = std::chrono::floor<std::chrono::microseconds>(
-                  (arg.time_since_epoch() % std::chrono::seconds(1)))
-                  .count();
-        return std::make_tuple(HMS_part, us_part);
+        return std::make_tuple(HMS_part,
+                               get_subsecond_part<std::chrono::microseconds>(
+                                   timepoint.in_local_time()));
     }
     else if constexpr (Field.spec == PatternFieldSpec::TimeHMSns)
     {
-        uint64_t ns_part
-            = (arg.time_since_epoch() % std::chrono::seconds(1)).count();
-        return std::make_tuple(HMS_part, ns_part);
+        return std::make_tuple(HMS_part,
+                               get_subsecond_part<std::chrono::nanoseconds>(
+                                   timepoint.in_local_time()));
+    }
+}
+
+consteval DateLayout get_date_layout(const PatternFieldSpec spec)
+{
+    switch (spec)
+    {
+    case PatternFieldSpec::DateYMD:
+        return DateLayout::YMD;
+    case PatternFieldSpec::DateMDY:
+        return DateLayout::MDY;
+    case PatternFieldSpec::DateYMDSlash:
+        return DateLayout::YMDSlash;
+    case PatternFieldSpec::DateMDYSlash:
+        return DateLayout::MDYSlash;
+    default:
+        throw "not a date spec";
     }
 }
 
 template <PatternField Field>
-inline auto
-process_date_arg(const std::chrono::sys_time<std::chrono::nanoseconds>& arg)
+inline auto process_date_arg(const TimePoint& timepoint)
 {
-    static constinit std::string formatted_date = "";
-    static constinit auto last_update
-        = std::chrono::sys_time<std::chrono::days>(std::chrono::days(-1));
-
-    const auto arg_d = std::chrono::floor<std::chrono::days>(arg);
-    if (arg_d != last_update)
-    {
-        formatted_date.clear();
-
-        if constexpr (Field.spec == PatternFieldSpec::DateYMD)
-        {
-            fmt::format_to(
-                std::back_inserter(formatted_date), "{:%Y-%m-%d}", arg_d);
-        }
-        else if constexpr (Field.spec == PatternFieldSpec::DateMDY)
-        {
-            fmt::format_to(
-                std::back_inserter(formatted_date), "{:%m-%d-%Y}", arg_d);
-        }
-        else if constexpr (Field.spec == PatternFieldSpec::DateYMDSlash)
-        {
-            fmt::format_to(
-                std::back_inserter(formatted_date), "{:%Y/%m/%d}", arg_d);
-        }
-        else if constexpr (Field.spec == PatternFieldSpec::DateMDYSlash)
-        {
-            fmt::format_to(
-                std::back_inserter(formatted_date), "{:%m/%d/%Y}", arg_d);
-        }
-
-        last_update = arg_d;
-    }
-
-    return std::make_tuple(formatted_date);
+    return std::make_tuple(
+        get_date_text<TimeZone::Local, get_date_layout(Field.spec)>(
+            timepoint));
 }
+
 // Some arguments need to be processed and/or expanded into multiple arguments,
-// so do that here
+// which happens here
 template <PatternField Field, typename ArgType>
 auto expand_and_process_arg(const ArgType& arg)
 {
@@ -647,8 +629,9 @@ auto expand_and_process_arg(const ArgType& arg)
     {
         if constexpr (Field.spec == PatternFieldSpec::TimeNS)
         {
-            // For the NS spec, just return the raw ns timestamp
-            return std::make_tuple(arg.time_since_epoch().count());
+            // For the NS spec, just return the raw ns timestamp without
+            // converting to local time
+            return std::make_tuple(arg.utc_time.time_since_epoch().count());
         }
         else
         {
@@ -667,6 +650,15 @@ auto expand_and_process_arg(const ArgType& arg)
             = path_sv.substr(path_sv.find_last_of("/\\") + 1);
         return std::make_tuple(filename);
     }
+    else if constexpr (Field.type == PatternFieldType::NamedFields)
+    {
+        // Only used by the backend thread. Static so the memory is reused and
+        // the returned string_view stays valid until the event is formatted
+        static std::string text;
+        text.clear();
+        append_named_fields(text, arg);
+        return std::make_tuple(std::string_view{ text });
+    }
     else
     {
         // In most cases nothing needs to be done
@@ -674,8 +666,6 @@ auto expand_and_process_arg(const ArgType& arg)
     }
 }
 
-// TODO: Remove this function and just write a custom formatter for
-// LogLevel
 template <PatternField Field>
 constexpr std::string_view level_to_name(LogLevel level)
 {
@@ -769,12 +759,14 @@ constexpr decltype(auto) get_field(const LogEventData& data,
         return (level_to_name<Field>(data.level));
     else if constexpr (Field.type == PatternFieldType::Tags)
         return (data.tags.display_name_sv());
+    else if constexpr (Field.type == PatternFieldType::NamedFields)
+        return (data.named_fields);
     else if constexpr (Field.type == PatternFieldType::Color)
         return (get_level_color(colors, data.level));
     else if constexpr (Field.type == PatternFieldType::Date)
-        return (data.timestamp);
+        return (data.timepoint);
     else if constexpr (Field.type == PatternFieldType::Time)
-        return (data.timestamp);
+        return (data.timepoint);
     else if constexpr (Field.type == PatternFieldType::File)
         return (data.filename);
     else if constexpr (Field.type == PatternFieldType::Function)
@@ -882,7 +874,7 @@ class PatternFormatter : public PatternFormatterBase
         }
     };
 
-    template <bool UseColors, std::size_t... I>
+    template <bool UseColors, size_t... I>
     void format_impl(const LogEventData& data, std::string& out,
                      const ColorConfig& colors,
                      std::index_sequence<I...>) const

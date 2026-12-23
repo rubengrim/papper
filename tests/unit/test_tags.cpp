@@ -21,94 +21,98 @@ constexpr Tag unused{ "unused" };
 TEST_SUITE("TagSet")
 {
 
-TEST_CASE("fnv1a hash matches the reference values")
-{
-    // Reference values for 64 bit FNV-1a
-    static_assert(fnv1a_hash("") == 0xcbf29ce484222325ull);
-    static_assert(fnv1a_hash("a") == 0xaf63dc4c8601ec8cull);
-    static_assert(fnv1a_hash("foobar") == 0x85944171f73967e8ull);
+    TEST_CASE("fnv1a hash matches the reference values")
+    {
+        // Reference values for 64 bit FNV-1a
+        static_assert(fnv1a_hash("") == 0xcbf29ce484222325ull);
+        static_assert(fnv1a_hash("a") == 0xaf63dc4c8601ec8cull);
+        static_assert(fnv1a_hash("foobar") == 0x85944171f73967e8ull);
 
-    CHECK(fnv1a_hash("net") != fnv1a_hash("db"));
-    CHECK(fnv1a_hash("net") == fnv1a_hash(std::string_view{ "net" }));
-}
+        CHECK(fnv1a_hash("net") != fnv1a_hash("db"));
+        CHECK(fnv1a_hash("net") == fnv1a_hash(std::string_view{ "net" }));
+    }
 
-TEST_CASE("Tag holds its name and the hash of the name as id")
-{
-    static_assert(net.name() == "net");
-    static_assert(net.id() == fnv1a_hash("net"));
-    static_assert(db.id() != net.id());
+    TEST_CASE("Tag holds its name and the hash of the name as id")
+    {
+        static_assert(net.name() == "net");
+        static_assert(net.id() == fnv1a_hash("net"));
+        static_assert(db.id() != net.id());
 
-    // Tags with the same name are the same tag
-    constexpr Tag net2{ "net" };
-    static_assert(net2.id() == net.id());
-}
+        // Tags with the same name are the same tag
+        constexpr Tag net2{ "net" };
+        static_assert(net2.id() == net.id());
+    }
 
-TEST_CASE("default constructed TagSet is empty")
-{
-    constexpr TagSet empty{};
-    static_assert(empty.display_name_sv().empty());
-    static_assert(!empty.contain(net));
-    CHECK(empty.display_name_sv() == "");
-}
+    TEST_CASE("default constructed TagSet is empty")
+    {
+        constexpr TagSet empty{};
+        static_assert(empty.n_tags() == 0);
+        static_assert(!empty.contains(net));
+        CHECK(empty.display_name_sv() == " ");
+    }
 
-TEST_CASE("TagSet from a single tag")
-{
-    constexpr TagSet tags{ net };
-    static_assert(tags.contain(net));
-    static_assert(tags.contain(net.id()));
-    static_assert(!tags.contain(db));
-    CHECK(tags.display_name_sv() == "#net ");
-}
+    TEST_CASE("TagSet from a single tag")
+    {
+        constexpr TagSet tags{ net };
+        static_assert(tags.contains(net));
+        static_assert(tags.contains(net.id()));
+        static_assert(!tags.contains(db));
+        CHECK(tags.display_name_sv() == " #net ");
+    }
 
-TEST_CASE("combining tags with operator|")
-{
-    constexpr TagSet tags = net | db | ui;
+    TEST_CASE("combining tags with operator|")
+    {
+        constexpr TagSet tags = net | db | ui;
 
-    static_assert(tags.contain(net));
-    static_assert(tags.contain(db));
-    static_assert(tags.contain(ui));
-    static_assert(!tags.contain(unused));
+        static_assert(tags.contains(net));
+        static_assert(tags.contains(db));
+        static_assert(tags.contains(ui));
+        static_assert(!tags.contains(unused));
 
-    // Display name lists the tags in the order they were combined
-    CHECK(tags.display_name_sv() == "#net #db #ui ");
+        // Display name lists the tags in the order they were combined
+        CHECK(tags.display_name_sv() == " #net #db #ui ");
 
-    constexpr TagSet reversed = ui | db | net;
-    CHECK(reversed.display_name_sv() == "#ui #db #net ");
-}
+        constexpr TagSet reversed = ui | db | net;
+        CHECK(reversed.display_name_sv() == " #ui #db #net ");
+    }
 
-TEST_CASE("combining TagSet bundles")
-{
-    constexpr TagSet a = net | db;
-    constexpr TagSet b = ui | unused;
-    constexpr TagSet all = a | b;
+    TEST_CASE("combining TagSet bundles")
+    {
+        constexpr TagSet a = net | db;
+        constexpr TagSet b = ui | unused;
+        constexpr TagSet all = a | b;
 
-    static_assert(all.contain(net) && all.contain(db) && all.contain(ui)
-                  && all.contain(unused));
-    CHECK(all.display_name_sv() == "#net #db #ui #unused ");
+        static_assert(all.contains(net) && all.contains(db) && all.contains(ui)
+                      && all.contains(unused));
+        CHECK(all.display_name_sv() == " #net #db #ui #unused ");
 
-    // Combining with an empty bundle changes nothing
-    constexpr TagSet with_empty = a | TagSet{};
-    CHECK(with_empty.display_name_sv() == "#net #db ");
-    static_assert(with_empty.contain(net) && with_empty.contain(db));
-}
+        // Combining with an empty bundle changes nothing
+        constexpr TagSet with_empty = a | TagSet{};
+        CHECK(with_empty.display_name_sv() == " #net #db ");
+        static_assert(with_empty.contains(net) && with_empty.contains(db));
+        constexpr TagSet empty_first = TagSet{} | a;
+        CHECK(empty_first.display_name_sv() == " #net #db ");
+        constexpr TagSet both_empty = TagSet{} | TagSet{};
+        CHECK(both_empty.display_name_sv() == " ");
+    }
 
-TEST_CASE("the maximum number of tags can be combined")
-{
-    constexpr Tag t0{ "t0" }, t1{ "t1" }, t2{ "t2" }, t3{ "t3" }, t4{ "t4" },
-        t5{ "t5" }, t6{ "t6" }, t7{ "t7" }, t8{ "t8" }, t9{ "t9" },
-        t10{ "t10" }, t11{ "t11" }, t12{ "t12" }, t13{ "t13" }, t14{ "t14" },
-        t15{ "t15" };
+    TEST_CASE("the maximum number of tags can be combined")
+    {
+        constexpr Tag t0{ "t0" }, t1{ "t1" }, t2{ "t2" }, t3{ "t3" },
+            t4{ "t4" }, t5{ "t5" }, t6{ "t6" }, t7{ "t7" }, t8{ "t8" },
+            t9{ "t9" }, t10{ "t10" }, t11{ "t11" }, t12{ "t12" }, t13{ "t13" },
+            t14{ "t14" }, t15{ "t15" };
 
-    static_assert(PAPPER_MAX_TAGS_PER_EVENT == 16);
-    constexpr TagSet tags = t0 | t1 | t2 | t3 | t4 | t5 | t6 | t7 | t8 | t9
-                          | t10 | t11 | t12 | t13 | t14 | t15;
+        static_assert(PAPPER_MAX_TAGS_PER_EVENT == 16);
+        constexpr TagSet tags = t0 | t1 | t2 | t3 | t4 | t5 | t6 | t7 | t8 | t9
+                                | t10 | t11 | t12 | t13 | t14 | t15;
 
-    static_assert(tags.contain(t0));
-    static_assert(tags.contain(t7));
-    static_assert(tags.contain(t15));
-    static_assert(!tags.contain(net));
-    CHECK(tags.display_name_sv().starts_with("#t0 #t1 "));
-    CHECK(tags.display_name_sv().ends_with("#t14 #t15 "));
-}
+        static_assert(tags.contains(t0));
+        static_assert(tags.contains(t7));
+        static_assert(tags.contains(t15));
+        static_assert(!tags.contains(net));
+        CHECK(tags.display_name_sv().starts_with(" #t0 #t1 "));
+        CHECK(tags.display_name_sv().ends_with("#t14 #t15 "));
+    }
 
 } // TEST_SUITE("TagSet")

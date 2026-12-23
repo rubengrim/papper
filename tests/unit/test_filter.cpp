@@ -24,7 +24,7 @@ constexpr LogEventData make_event(LogLevel level, const TagSet& tags)
         .level = level,
         .tags = tags,
         .thread_name = "thread",
-        .timestamp = {},
+        .timepoint = {},
         .filename = "file.cpp",
         .function_name = "fn",
         .linenumber = 1,

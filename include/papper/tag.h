@@ -63,9 +63,14 @@ class Tag
 class TagSet
 {
   public:
-    consteval TagSet() {};
+    consteval TagSet()
+    {
+        push_char_to_display_name(' ');
+    }
+
     consteval TagSet(const Tag& tag) : _tag_ids{ tag.id() }, _n_tags{ 1 }
     {
+        push_char_to_display_name(' ');
         push_char_to_display_name(PAPPER_TAG_MARKER);
         for (char c : tag.name())
         {
@@ -104,9 +109,9 @@ class TagSet
     friend consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs);
 
     // Returns whether or not the tags contain the given tag
-    constexpr bool contain(const Tag& tag) const
+    constexpr bool contains(const Tag& tag) const
     {
-        return contain(tag.id());
+        return contains(tag.id());
     }
 
     constexpr const TagId* get_ids() const
@@ -120,7 +125,7 @@ class TagSet
     }
 
     // Returns whether or not the tags contain the given tag id
-    constexpr bool contain(const TagId tag_id) const
+    constexpr bool contains(const TagId tag_id) const
     {
         for (size_t i = 0; i < _n_tags; i++)
         {
@@ -155,7 +160,8 @@ consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs)
         result._n_tags++;
     }
 
-    result.push_to_display_name(rhs._display_name);
+    // lhs already ends with a space, so skip the one rhs starts with
+    result.push_to_display_name(rhs.display_name_sv().substr(1));
 
     return result;
 }

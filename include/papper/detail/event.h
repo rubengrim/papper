@@ -1,8 +1,11 @@
 #pragma once
 
 #include <source_location>
+#include <span>
+#include <string>
 
 #include "papper/codec.h"
+#include "papper/detail/field.h"
 #include "papper/level.h"
 #include "papper/tag.h"
 
@@ -13,7 +16,8 @@ struct CallSiteStaticData
 {
     LogLevel level;
     TagSet tags;
-    void (*decoding_fn)(std::string&, const std::byte*&);
+    void (*decoding_fn)(std::string&, std::string&, std::span<NamedField>&,
+                        const std::byte*&);
     std::source_location location;
 };
 
