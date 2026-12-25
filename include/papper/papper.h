@@ -122,13 +122,21 @@ inline void clear_filter()
     detail::SinkStore::get_or_create_instance().clear_filter_for_all_sinks();
 }
 
+template <typename T>
+    requires std::derived_from<T, detail::Formatter>
+auto set_formatter(T formatter)
+{
+    detail::SinkStore::get_or_create_instance().set_formatter_for_all_sinks(
+        std::make_shared<T>(std::move(formatter)));
+}
+
 // Sets the pattern for all sinks
 template <detail::StaticString PatternStr, size_t MaxFields = 16,
           size_t MaxFmtStrLen = 1000>
-auto set_pattern()
+auto set_formatter()
 {
-    detail::SinkStore::get_or_create_instance().set_pattern_for_all_sinks(
-        std::make_unique<
+    detail::SinkStore::get_or_create_instance().set_formatter_for_all_sinks(
+        std::make_shared<
             detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>());
 }
 
@@ -294,8 +302,7 @@ inline bool pin_backend_thread(const int cpu_id)
 inline void flush()
 {
     detail::ControlEvent event;
-    event.empty = {};
-    detail::push_control_event(detail::ControlEventType::Empty, event);
+    detail::push_control_event(detail::ControlEventType::Flush, event);
 }
 
 inline void set_diagnostic_handler(DiagnosticHandler handler)

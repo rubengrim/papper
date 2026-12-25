@@ -56,7 +56,8 @@ struct CapturedEvent
     std::string function_name;
     uint32_t line;
     std::string message;
-    // The event formatted with the sink's pattern
+    // The event formatted by the sink's formatter, without the newline that
+    // every formatted event ends with
     std::string formatted;
 };
 
@@ -75,6 +76,16 @@ class TestSink final : public papper::Sink
         std::string formatted;
         format_log_event_to(
             formatted, event, _colors_enabled && _colors_supported);
+        // doctest assertions can't be used here on the backend thread, so make
+        // later comparisons fail if the newline is missing
+        if (formatted.ends_with('\n'))
+        {
+            formatted.pop_back();
+        }
+        else
+        {
+            formatted += "<missing newline>";
+        }
 
         std::lock_guard lock{ _mutex };
         _events.push_back(CapturedEvent{

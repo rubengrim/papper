@@ -20,13 +20,13 @@
 #include "papper/detail/control_event.h"
 #include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
-#include "papper/detail/field.h"
 #include "papper/detail/frontend.h"
 #include "papper/detail/globals.h"
 #include "papper/detail/queue.h"
 #include "papper/detail/sink_store.h"
 #include "papper/detail/static_ref.h"
 #include "papper/detail/time.h"
+#include "papper/field.h"
 #include "papper/log_event.h"
 #include "papper/sink.h"
 #include "papper/tag.h"
@@ -269,7 +269,8 @@ class Backend
         bool succeeded = true;
         switch (type)
         {
-        case ControlEventType::Empty: {
+        case ControlEventType::Flush: {
+            flush_all_sinks();
             break;
         }
         case ControlEventType::SetSinks: {
@@ -583,6 +584,14 @@ class Backend
         }
     }
 
+    void flush_all_sinks() const
+    {
+        for (auto& s : _active_sinks)
+        {
+            s->flush();
+        }
+    }
+
     Backend()
     {
         if (!_clock.init())
@@ -628,10 +637,7 @@ class Backend
                     > _flush_interval.count())
                 {
                     last_flush = now;
-                    for (auto& s : _active_sinks)
-                    {
-                        s->flush();
-                    }
+                    flush_all_sinks();
                 }
 
                 std::this_thread::sleep_for(_sleep_duration);

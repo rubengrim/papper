@@ -243,7 +243,7 @@ TEST_SUITE("Config")
 
         SUBCASE("simple pattern")
         {
-            sink->set_pattern<"[{level}] {message}">();
+            sink->set_formatter<"[{level}] {message}">();
             PAPPER_WARN("careful {}", "now");
             sync_backend();
             CHECK(sink->formatted() == Strings{ "[WARN] careful now" });
@@ -252,8 +252,8 @@ TEST_SUITE("Config")
         SUBCASE("every event field")
         {
             papper::set_thread_name("pattern_thread");
-            sink->set_pattern<"{level:short}|{thread}|{file}|{line}|{tags}|"
-                              "{message}">();
+            sink->set_formatter<"{level:short}|{thread}|{file}|{line}|{tags}|"
+                                "{message}">();
             const int line = __LINE__ + 1;
             PAPPER_ERROR(tag_net | tag_db, "all fields");
             sync_backend();
@@ -266,7 +266,7 @@ TEST_SUITE("Config")
 
         SUBCASE("function name")
         {
-            sink->set_pattern<"{function}">();
+            sink->set_formatter<"{function}">();
             PAPPER_INFO("x");
             sync_backend();
             const auto events = sink->events();
@@ -277,7 +277,7 @@ TEST_SUITE("Config")
 
         SUBCASE("date and time")
         {
-            sink->set_pattern<"{date} {time:HMSns} {time:ns}">();
+            sink->set_formatter<"{date} {time:HMSns} {time:ns}">();
             PAPPER_INFO("x");
             sync_backend();
             const auto events = sink->events();
@@ -297,11 +297,12 @@ TEST_SUITE("Config")
 
         SUBCASE("long pattern with raised limits")
         {
-            sink->set_pattern<"{message}{message}{message}{message}{message}"
-                              "{message}{message}{message}{message}{message}"
-                              "{message}{message}{message}{message}{message}"
-                              "{message}{message}{message}{message}{message}",
-                              20>();
+            sink->set_formatter<
+                "{message}{message}{message}{message}{message}"
+                "{message}{message}{message}{message}{message}"
+                "{message}{message}{message}{message}{message}"
+                "{message}{message}{message}{message}{message}",
+                20>();
             PAPPER_INFO("ab");
             sync_backend();
             std::string expected;
@@ -314,9 +315,9 @@ TEST_SUITE("Config")
 
         SUBCASE("pattern changes apply to later events only")
         {
-            sink->set_pattern<"old {message}">();
+            sink->set_formatter<"old {message}">();
             PAPPER_INFO("1");
-            sink->set_pattern<"new {message}">();
+            sink->set_formatter<"new {message}">();
             PAPPER_INFO("2");
             sync_backend();
             CHECK(sink->formatted() == Strings{ "old 1", "new 2" });
@@ -328,8 +329,8 @@ TEST_SUITE("Config")
         auto a = make_sink();
         auto b = make_sink();
         papper::set_sinks(a, b);
-        a->set_pattern<"a:{message}">();
-        b->set_pattern<"b:{level:short}:{message}">();
+        a->set_formatter<"a:{message}">();
+        b->set_formatter<"b:{level:short}:{message}">();
 
         PAPPER_DEBUG("m");
         sync_backend();
@@ -342,7 +343,7 @@ TEST_SUITE("Config")
     {
         // A sink that claims to support colors
         auto sink = make_only_sink(true);
-        sink->set_pattern<"{color:level}{message}{color:reset}">();
+        sink->set_formatter<"{color:level}{message}{color:reset}">();
 
         SUBCASE("colors are enabled by default")
         {
@@ -380,7 +381,7 @@ TEST_SUITE("Config")
 
         SUBCASE("custom color fields in the pattern")
         {
-            sink->set_pattern<
+            sink->set_formatter<
                 "{c:cyan,underline}{level}{c:reset} {message}">();
             PAPPER_INFO("x");
             sink->disable_colors();
@@ -394,7 +395,7 @@ TEST_SUITE("Config")
     TEST_CASE("a sink without color support never writes colors")
     {
         auto sink = make_only_sink(false);
-        sink->set_pattern<"{color:level}{message}{color:reset}">();
+        sink->set_formatter<"{color:level}{message}{color:reset}">();
         sink->enable_colors();
         PAPPER_ERROR("e");
         sync_backend();

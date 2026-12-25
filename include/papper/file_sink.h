@@ -70,7 +70,6 @@ class FileSink final : public Sink
     void write(const LogEventData& data) override
     {
         format_log_event_to(_buffer, data, false);
-        _buffer.push_back('\n');
 
         if (_buffer.size() >= _buffer_flush_size)
         {

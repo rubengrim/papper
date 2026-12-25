@@ -4,7 +4,7 @@
 #include <span>
 #include <string_view>
 
-#include "papper/detail/field.h"
+#include "papper/field.h"
 #include "papper/level.h"
 #include "papper/tag.h"
 #include "papper/time_point.h"

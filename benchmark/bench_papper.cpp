@@ -47,7 +47,8 @@ int main(int argc, char** argv)
         // finish(), nothing was logged
         std::_Exit(1);
     }
-    sink->set_pattern<"[{time:HMSus}] ({level}) ({file}:{line}) {message}">();
+    sink->set_formatter<
+        "[{time:HMSus}] ({level}) ({file}:{line}) {message}">();
     sink->set_flush_buffer_size(64 * 1024);
     papper::set_sinks(sink);
 

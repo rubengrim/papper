@@ -9,7 +9,8 @@
 #include "papper/color.h"
 #include "papper/detail/diagnostics.h"
 #include "papper/detail/filter_core.h"
-#include "papper/detail/pattern.h"
+#include "papper/detail/formatter.h"
+#include "papper/detail/globals.h"
 #include "papper/level.h"
 #include "papper/sink.h"
 
@@ -90,7 +91,7 @@ class SinkStore
         new_sink->init_common_sink_members(new_sink_id,
                                            _min_level_default,
                                            _filter_fn_default,
-                                           _pattern_default->clone(),
+                                           _formatter_default,
                                            _colors_default,
                                            _colors_enabled_default);
 
@@ -154,12 +155,11 @@ class SinkStore
 
     // Sets the pattern formatter for all sinks and also the default for sinks
     // created in the future
-    void set_pattern_for_all_sinks(
-        std::unique_ptr<PatternFormatterBase> pattern_formatter)
+    void set_formatter_for_all_sinks(std::shared_ptr<Formatter> formatter)
     {
         update_default_and_apply_to_all_sinks(
-            [&] { _pattern_default = pattern_formatter->clone(); },
-            [&](Sink& sink) { sink.set_pattern(pattern_formatter->clone()); });
+            [&] { _formatter_default = formatter; },
+            [&](Sink& sink) { sink.set_formatter(formatter); });
     }
 
     // Sets the colors for all sinks and also the default for sinks created in
@@ -243,9 +243,8 @@ class SinkStore
         _min_level_default = LogLevel::Trace;
         _filter_fn_default
             = nullptr; // null means all events pass through the filter
-        _pattern_default = std::make_unique<PatternFormatter<
-            "{color:level}[{date:Ymd-} {time:HMSus}] {level:padded} "
-            "{file}:{line}{tags: *} {message}{namedfields: *}{color:reset}">>();
+        _formatter_default = std::make_unique<
+            PatternFormatter<PAPPER_DEFAULT_FORMATTER_PATTERN>>();
         _colors_default = ColorConfig{};
         _colors_enabled_default = true;
     };
@@ -263,7 +262,7 @@ class SinkStore
 
     LogLevel _min_level_default;
     detail::FilterFn _filter_fn_default;
-    std::unique_ptr<PatternFormatterBase> _pattern_default;
+    std::shared_ptr<const Formatter> _formatter_default;
     ColorConfig _colors_default;
     bool _colors_enabled_default;
 };

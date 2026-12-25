@@ -5,7 +5,7 @@
 #include <string>
 
 #include "papper/codec.h"
-#include "papper/detail/field.h"
+#include "papper/field.h"
 #include "papper/level.h"
 #include "papper/tag.h"
 

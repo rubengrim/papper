@@ -339,7 +339,7 @@ TEST_SUITE("Logging")
     TEST_CASE("tags")
     {
         auto sink = make_only_sink();
-        sink->set_pattern<"{tags:* }{message}">();
+        sink->set_formatter<"{tags:* }{message}">();
 
         PAPPER_INFO(tag_net, "single tag");
         PAPPER_INFO(tag_net | tag_db, "two tags {}", 2);

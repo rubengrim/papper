@@ -77,6 +77,29 @@ TEST_CASE("a single event logged right before exit is written")
     CHECK(read_lines(log) == std::vector<std::string>{ "main done" });
 }
 
+// Most reliable with --sanitize address, since using a destroyed buffer doesn't
+// necessarily crash or produce the wrong output
+TEST_CASE("tags and named fields are written when the process exits")
+{
+    TempDir dir;
+    const auto log = dir.file("fields.log");
+
+    const int n_messages = 20000;
+    REQUIRE(run_helper("drain_fields " + quote(log) + " "
+                       + std::to_string(n_messages))
+            == 0);
+
+    const auto lines = read_lines(log);
+    REQUIRE(lines.size() == n_messages);
+
+    const std::string suffix = " #a_tag_with_a_really_long_name \"text\": \""
+                               + std::string(200, 'x') + "\"";
+    for (int i = 0; i < n_messages; i++)
+    {
+        REQUIRE(lines[i] == std::to_string(i) + suffix);
+    }
+}
+
 TEST_CASE("using papper after the backend has shut down neither blocks nor "
           "crashes")
 {

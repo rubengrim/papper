@@ -17,7 +17,7 @@ namespace papper::detail
 // change to a new sink
 enum class ControlEventType
 {
-    Empty,
+    Flush,
     SetSinks,
     RegisterSink,
     UnregisterSink,
@@ -36,8 +36,8 @@ inline const char* control_event_type_to_string(const ControlEventType type)
 {
     switch (type)
     {
-    case ControlEventType::Empty:
-        return "Empty";
+    case ControlEventType::Flush:
+        return "Flush";
     case ControlEventType::SetSinks:
         return "SetSinks";
     case ControlEventType::RegisterSink:
@@ -110,10 +110,6 @@ enum class ControlEventResult
     Failed,
 };
 
-struct EmptyEventData
-{
-};
-
 struct SinkEventData
 {
     // A 1 at bit i of the mask means that the sink with id i is selected
@@ -168,7 +164,6 @@ struct CallbackEventData
 
 union ControlEvent
 {
-    EmptyEventData empty;
     SinkEventData sink;
     TagExclusivityEventData tag_exclusivity;
     SetThreadNameEventData set_thread_name;

@@ -6,6 +6,10 @@
 //     Logs from several threads and returns from main without waiting for the
 //     backend. Every event must still end up in the log file.
 //
+//   papper-shutdown-helper drain_fields <log file> <n messages>
+//     Like drain, but with tags and named fields, whose text is built in
+//     buffers that must stay valid until the backend has drained everything.
+//
 //   papper-shutdown-helper after_shutdown <log file> <result file>
 //     Uses papper from an atexit handler that runs after the backend has shut
 //     down. Nothing may block or crash; the results are written to the result
@@ -33,7 +37,7 @@ int drain(const char* log_path, int n_threads, int n_messages)
     {
         return 2;
     }
-    sink->set_pattern<"{message}">();
+    sink->set_formatter<"{message}">();
     papper::set_sinks(sink);
 
     std::vector<std::thread> threads;
@@ -53,6 +57,36 @@ int drain(const char* log_path, int n_threads, int n_messages)
 
     PAPPER_INFO("main done");
     // Return right away: the backend must drain everything at exit
+    return 0;
+}
+
+int drain_fields(const char* log_path, int n_messages)
+{
+    // Long enough to not be stored inside the std::string object itself.
+    // Otherwise using a destroyed string could go unnoticed
+    static constexpr papper::Tag tag{ "a_tag_with_a_really_long_name" };
+    const std::string text(200, 'x');
+
+    auto sink = papper::get_or_create_sink<papper::FileSink>("file", log_path);
+    if (sink == nullptr)
+    {
+        return 2;
+    }
+    sink->set_formatter<"{message}{tags: *}{namedfields: *}">();
+    papper::set_sinks(sink);
+
+    // Wait until one event has been formatted, so that any static variables
+    // used for it are created after the backend registered its atexit handler.
+    // They would then be destroyed before that handler runs
+    PAPPER_INFO_B(tag, "{}", 0, papper::field("text", text));
+    papper::run_on_backend(
+        [](void*, void*, void*) {}, nullptr, nullptr, nullptr);
+
+    for (int i = 1; i < n_messages; i++)
+    {
+        PAPPER_INFO_B(tag, "{}", i, papper::field("text", text));
+    }
+    // Return right away, like in drain()
     return 0;
 }
 
@@ -109,7 +143,7 @@ int after_shutdown(const char* log_path, const char* result_file)
     {
         return 2;
     }
-    sink->set_pattern<"{message}">();
+    sink->set_formatter<"{message}">();
     papper::set_sinks(sink);
     PAPPER_INFO("before exit");
     return 0;
@@ -122,6 +156,10 @@ int main(int argc, char** argv)
     if (argc == 5 && std::strcmp(argv[1], "drain") == 0)
     {
         return drain(argv[2], std::atoi(argv[3]), std::atoi(argv[4]));
+    }
+    if (argc == 4 && std::strcmp(argv[1], "drain_fields") == 0)
+    {
+        return drain_fields(argv[2], std::atoi(argv[3]));
     }
     if (argc == 4 && std::strcmp(argv[1], "after_shutdown") == 0)
     {

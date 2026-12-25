@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "papper/color.h"
-#include "papper/detail/pattern.h"
+#include "papper/detail/pattern_formatter.h"
 #include "papper/log_event.h"
 #include "papper/tag.h"
 
@@ -49,12 +49,20 @@ make_event(LogLevel level = LogLevel::Info, const TagSet& tags = net_db,
     };
 }
 
+// Removes the newline that every formatted event ends with
+std::string without_newline(std::string text)
+{
+    REQUIRE(text.ends_with('\n'));
+    text.pop_back();
+    return text;
+}
+
 template <detail::StaticString Pattern>
 std::string format(const LogEventData& event)
 {
     std::string out;
     PatternFormatter<Pattern>{}.format(event, out);
-    return out;
+    return without_newline(out);
 }
 
 template <detail::StaticString Pattern>
@@ -62,8 +70,8 @@ std::string format_colored(const LogEventData& event,
                            const ColorConfig& colors = ColorConfig{})
 {
     std::string out;
-    PatternFormatter<Pattern>{}.format(event, out, colors);
-    return out;
+    PatternFormatter<Pattern>{}.format_colored(event, out, colors);
+    return without_newline(out);
 }
 
 template <detail::StaticString Pattern, size_t MaxFields = 16,
@@ -222,50 +230,52 @@ TEST_SUITE("Pattern")
             CHECK(format<"{line}{tags: [*]}">(full) == "42 [#net #db]");
             CHECK(format<"{line}{tags: [*]}">(empty) == "42");
             CHECK(format<"{line}{namedfields: (with *)}">(full)
-                  == "42 (with id=1)");
+                  == R"-(42 (with "id": 1))-");
             CHECK(format<"{line}{namedfields: (with *)}">(empty) == "42");
         }
 
         SUBCASE("braces in the text are output as is")
         {
-            CHECK(format<"{namedfields:{*}">(full) == "{id=1");
+            CHECK(format<"{namedfields:{*}">(full) == R"({"id": 1)");
         }
 
         SUBCASE("special characters can be escaped")
         {
             CHECK(format<R"({line}{namedfields: fields\: *})">(full)
-                  == "42 fields: id=1");
+                  == R"(42 fields: "id": 1)");
             CHECK(format<R"({line}{namedfields: fields\: *})">(empty) == "42");
-            CHECK(format<R"({namedfields:{*\}})">(full) == "{id=1}");
-            CHECK(format<R"({namedfields:\{*\}})">(full) == "{id=1}");
-            CHECK(format<R"({namedfields:\**\*})">(full) == "*id=1*");
-            CHECK(format<R"({namedfields:\\*\\})">(full) == R"(\id=1\)");
+            CHECK(format<R"({namedfields:{*\}})">(full) == R"({"id": 1})");
+            CHECK(format<R"({namedfields:\{*\}})">(full) == R"({"id": 1})");
+            CHECK(format<R"({namedfields:\**\*})">(full) == R"(*"id": 1*)");
+            CHECK(format<R"({namedfields:\\*\\})">(full) == R"(\"id": 1\)");
             // An escaped backslash doesn't escape what comes after it
-            CHECK(format<R"({namedfields:\\\:*})">(full) == R"(\:id=1)");
+            CHECK(format<R"({namedfields:\\\:*})">(full) == R"(\:"id": 1)");
             // Without a raw string
             CHECK(format<"{namedfields:fields\\: *}">(full)
-                  == "fields: id=1");
+                  == R"(fields: "id": 1)");
 
-            CHECK(format<R"(|{namedfields:\:*\}:<8}|)">(full)
-                  == "|:id=1}  |");
+            CHECK(format<R"(|{namedfields:\:*\}:<12}|)">(full)
+                  == R"(|:"id": 1}   |)");
             // }} after a field is still a literal }
             CHECK(format<R"({namedfields:{*\}}}}{line})">(full)
-                  == "{id=1}}42");
+                  == R"({"id": 1}}42)");
             // Backslashes outside of specs are left alone
             CHECK(format<R"(\{line}\:{line})">(full) == R"(\42\:42)");
         }
 
         SUBCASE("alignment applies to the text and the value")
         {
-            CHECK(format<"|{namedfields:[*]:<8}|">(full) == "|[id=1]  |");
-            CHECK(format<"|{namedfields:>8:[*]}|">(full) == "|  [id=1]|");
+            CHECK(format<"|{namedfields:[*]:<12}|">(full)
+                  == R"(|["id": 1]   |)");
+            CHECK(format<"|{namedfields:>12:[*]}|">(full)
+                  == R"(|   ["id": 1]|)");
             CHECK(format<"|{namedfields:[*]:<8}|">(empty) == "|        |");
         }
 
         SUBCASE("several fields in one pattern")
         {
             CHECK(format<"{line}{tags: *}{namedfields: *}">(full)
-                  == "42 #net #db id=1");
+                  == R"(42 #net #db "id": 1)");
             CHECK(format<"{line}{tags: *}{namedfields: *}">(empty) == "42");
             CHECK(format<"{tags:<*>}{tags:(*)}{tags}{tags}">(full)
                   == "<#net #db>(#net #db)#net #db#net #db");
@@ -355,7 +365,8 @@ TEST_SUITE("Pattern")
     TEST_CASE("date and time are local but the ns timestamp is UTC")
     {
         using namespace std::chrono;
-        const auto utc_ns = std::to_string(make_time().time_since_epoch().count());
+        const auto utc_ns
+            = std::to_string(make_time().time_since_epoch().count());
 
         // Positive offset that crosses into the next day
         const auto ahead
@@ -407,7 +418,7 @@ TEST_SUITE("Pattern")
         {
             out.clear();
             formatter.format(make_event(LogLevel::Info, net_db, time), out);
-            CHECK(out == expected);
+            CHECK(without_newline(out) == expected);
         }
     }
 
@@ -499,32 +510,32 @@ TEST_SUITE("Pattern")
         SUBCASE("every value type")
         {
             const NamedField fields[] = {
-                { "b", true },         { "c", 'x' },
-                { "d", 1.5 },          { "i", int64_t{ -3 } },
+                { "b", true },          { "c", 'x' },
+                { "d", 1.5 },           { "i", int64_t{ -3 } },
                 { "u", uint64_t{ 7 } }, { "s", std::string_view{ "bob" } },
             };
-            CHECK(format<"{namedfields}">(with_fields(fields))
-                  == "b=true, c=x, d=1.5, i=-3, u=7, s=bob");
+            CHECK(
+                format<"{namedfields}">(with_fields(fields))
+                == R"("b": true, "c": "x", "d": 1.5, "i": -3, "u": 7, "s": "bob")");
         }
 
-        SUBCASE("ambiguous text is quoted and escaped")
+        SUBCASE("names and text are quoted and escaped")
         {
             const auto format_text = [&](std::string_view text) {
                 const NamedField fields[] = { { "s", text } };
                 return format<"{namedfields}">(with_fields(fields));
             };
-            CHECK(format_text("bob, admin=true") == R"(s="bob, admin=true")");
-            CHECK(format_text("a b") == R"(s="a b")");
-            CHECK(format_text("a,b") == R"(s="a,b")");
-            CHECK(format_text("a=b") == R"(s="a=b")");
-            CHECK(format_text(R"(say "hi" \o)") == R"(s="say \"hi\" \\o")");
-            CHECK(format_text("a\nb\r\tc") == R"(s="a\nb\r\tc")");
-            // A backslash alone isn't ambiguous
-            CHECK(format_text(R"(C:\dir)") == R"(s=C:\dir)");
-            CHECK(format_text("") == "s=");
+            CHECK(format_text("bob, admin=true")
+                  == R"("s": "bob, admin=true")");
+            CHECK(format_text(R"(say "hi" \o)") == R"("s": "say \"hi\" \\o")");
+            CHECK(format_text("a\nb\r\tc") == R"("s": "a\nb\r\tc")");
+            CHECK(format_text("\x1b[31m") == R"("s": "\u001b[31m")");
+            CHECK(format_text("a\xFF") == "\"s\": \"a\xEF\xBF\xBD\"");
+            CHECK(format_text("") == R"("s": "")");
 
-            const NamedField fields[] = { { "c", ' ' } };
-            CHECK(format<"{namedfields}">(with_fields(fields)) == R"(c=" ")");
+            const NamedField fields[] = { { "a \"b\"", '"' } };
+            CHECK(format<"{namedfields}">(with_fields(fields))
+                  == R"("a \"b\"": "\"")");
         }
 
         SUBCASE("no fields")
@@ -537,23 +548,7 @@ TEST_SUITE("Pattern")
     {
         std::string out = "prefix: ";
         PatternFormatter<"{message}">{}.format(make_event(), out);
-        CHECK(out == "prefix: hello world");
-    }
-
-    TEST_CASE("clone produces an equivalent formatter")
-    {
-        std::unique_ptr<detail::PatternFormatterBase> original
-            = std::make_unique<PatternFormatter<"{level:short}|{message}">>();
-        std::unique_ptr<detail::PatternFormatterBase> clone
-            = original->clone();
-        REQUIRE(clone != nullptr);
-        CHECK(clone.get() != original.get());
-
-        std::string a, b;
-        original->format(make_event(LogLevel::Debug), a);
-        clone->format(make_event(LogLevel::Debug), b);
-        CHECK(a == "D|hello world");
-        CHECK(a == b);
+        CHECK(out == "prefix: hello world\n");
     }
 
     TEST_CASE("long patterns with custom limits")
@@ -567,7 +562,7 @@ TEST_SUITE("Pattern")
             "{line}{line}",
             20>{}
             .format(event, out);
-        CHECK(out == "4242424242424242424242424242424242424242");
+        CHECK(out == "4242424242424242424242424242424242424242\n");
     }
 
 } // TEST_SUITE("Pattern")

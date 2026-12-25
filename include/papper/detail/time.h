@@ -225,7 +225,6 @@ inline bool extract_tick_time_from_name(double* time)
         multiplier = 1000LL * 1000LL * 1000LL * 1000LL;
     else
     {
-        std::cout << "FALSE" << std::endl;
         return false;
     }
     while (*end != ' ' && end >= brand)
@@ -234,7 +233,6 @@ inline bool extract_tick_time_from_name(double* time)
     double freq = strtod(end + 1, &uninteresting);
     if (freq == 0.0)
     {
-        std::cout << "frequency is 0" << std::endl;
         return false;
     }
 
@@ -253,7 +251,6 @@ inline bool get_tsc_ns_per_tick(double& tick_time)
     if (cpuinfo.eax < 0x80000007)
     {
         // This processor cannot tell us whether it has invariant tsc
-        std::cout << "cannot give invariant tsc status" << std::endl;
         return false;
     }
     // At least the CPU can tell us whether it supports an invariant TSC.
@@ -261,7 +258,6 @@ inline bool get_tsc_ns_per_tick(double& tick_time)
     if ((cpuinfo.edx & (1 << 8)) == 0)
     {
         // This processor does not have invariant tsc
-        std::cout << "does not have invariant tsc" << std::endl;
         return false;
     }
 
@@ -269,7 +265,6 @@ inline bool get_tsc_ns_per_tick(double& tick_time)
     // Try to get it from Intel's leaf15H
     if (extract_tick_time_from_leaf_15h(&res))
     {
-        std::cout << "extracted from leaf" << std::endl;
         tick_time = res;
         return true;
     }
@@ -281,7 +276,6 @@ inline bool get_tsc_ns_per_tick(double& tick_time)
         // frequency.
         if (extract_tick_time_from_name(&res))
         {
-            std::cout << "extracted from name" << std::endl;
             tick_time = res;
             return true;
         }

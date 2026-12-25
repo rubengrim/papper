@@ -32,7 +32,6 @@ class ConsoleSink final : public Sink
     {
         format_log_event_to(
             _buffer, event, _colors_enabled && _sink_supports_colors);
-        _buffer.push_back('\n');
         flush();
     }
 

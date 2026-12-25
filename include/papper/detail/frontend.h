@@ -20,10 +20,10 @@
 #include "papper/detail/control_event.h"
 #include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
-#include "papper/detail/field.h"
 #include "papper/detail/queue.h"
 #include "papper/detail/static_ref.h"
 #include "papper/detail/time.h"
+#include "papper/field.h"
 #include "papper/tag.h"
 
 /* Thread context/queue handling, log macro implementation and argument
@@ -84,7 +84,7 @@ void convert_to_named_field(const DecodedNamedFieldArg<T>& arg,
     }
     else if constexpr (std::floating_point<T>)
     {
-        fields[field_idx].value = (double)arg.value;
+        fields[field_idx].value = arg.value;
     }
     else if constexpr (std::signed_integral<T>)
     {

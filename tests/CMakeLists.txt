@@ -47,6 +47,7 @@ add_executable(papper-unit-tests
   unit/test_tags.cpp
   unit/test_filter.cpp
   unit/test_pattern.cpp
+  unit/test_json_formatter.cpp
   unit/test_color.cpp
   unit/test_time.cpp
   unit/test_time_format.cpp

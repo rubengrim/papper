@@ -64,7 +64,7 @@ std::string decode_named_fields(const Args&... args)
         out, field_buffer, fields, ptr);
     CHECK(ptr == buffer.data() + buffer.size());
     out += '|';
-    append_named_fields(out, fields);
+    append_fields<false>(out, fields);
     return out;
 }
 
@@ -163,8 +163,9 @@ TEST_SUITE("Frontend")
                                   field("b", 123456789123456ms),
                                   field("s", str),
                                   field("d", 123456789123457ms))
-              == "8|i=1, a=250ms, c=x, b=123456789123456ms, s=hello, "
-                 "d=123456789123457ms");
+              == R"(8|"i": 1, "a": "250ms", "c": "x", )"
+                 R"("b": "123456789123456ms", "s": "hello", )"
+                 R"("d": "123456789123457ms")");
         CHECK(decode_named_fields(8) == "8|");
     }
 

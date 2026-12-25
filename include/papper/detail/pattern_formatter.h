@@ -16,9 +16,10 @@
 #include <fmt/format.h>
 
 #include "papper/color.h"
-#include "papper/detail/field_format.h"
+#include "papper/detail/formatter.h"
 #include "papper/detail/static_string.h"
 #include "papper/detail/time_format.h"
+#include "papper/field.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
 
@@ -421,13 +422,11 @@ expand_field(const PatternField field, std::string_view spec_name,
         return false;
     };
 
-    // clang-format off
-#define PUSH_AND_RETURN_ON_ERROR(str)             \
-    if (push_to_result(str))                      \
-    {                                             \
-        return ParsingError::ExceedsMaxFmtStrLen; \
+#define PUSH_AND_RETURN_ON_ERROR(str)                                         \
+    if (push_to_result(str))                                                  \
+    {                                                                         \
+        return ParsingError::ExceedsMaxFmtStrLen;                             \
     }
-    // clang-format on
 
     if (field.type == PatternFieldType::Time)
     {
@@ -499,8 +498,24 @@ consteval auto parse_pattern(bool ignore_color_fields)
     const size_t size = PatternStr.size;
     size_t i = 0;
 
-    auto push_char
-        = [&result](char c) { result.fmt_str[result.fmt_str_len++] = c; };
+    auto push_char = [&result](char c) {
+        if (result.fmt_str_len < MaxFmtStrLen)
+        {
+            result.fmt_str[result.fmt_str_len++] = c;
+            return false;
+        }
+        else
+        {
+            return true;
+        }
+    };
+
+#define PUSH_CHAR_SAFE(c)                                                     \
+    if (push_char(c))                                                         \
+    {                                                                         \
+        result.error = ParsingError::ExceedsMaxFmtStrLen;                     \
+        return result;                                                        \
+    }
 
     while (i < size)
     {
@@ -512,8 +527,8 @@ consteval auto parse_pattern(bool ignore_color_fields)
             if (i + 1 < size && PatternStr.data[i + 1] == '{')
             {
                 // Forward escape sequence to fmt::vformat
-                push_char('{');
-                push_char('{');
+                PUSH_CHAR_SAFE('{');
+                PUSH_CHAR_SAFE('{');
                 i += 2;
                 continue;
             }
@@ -644,8 +659,8 @@ consteval auto parse_pattern(bool ignore_color_fields)
             // Check for escape sequence '}}' and forward it if found
             if (i + 1 < size && PatternStr.data[i + 1] == '}')
             {
-                push_char('}');
-                push_char('}');
+                PUSH_CHAR_SAFE('}');
+                PUSH_CHAR_SAFE('}');
                 i += 2;
                 continue;
             }
@@ -653,9 +668,11 @@ consteval auto parse_pattern(bool ignore_color_fields)
             return result;
         }
 
-        push_char(c);
+        PUSH_CHAR_SAFE(c);
         ++i;
     }
+
+    PUSH_CHAR_SAFE('\n');
 
     return result;
 }
@@ -795,28 +812,32 @@ auto expand_and_process_arg(const ArgType& arg)
     else if constexpr (Field.type == PatternFieldType::Tags
                        || Field.type == PatternFieldType::NamedFields)
     {
-        static std::string text;
+        // This can't be a regular static string because it will be destroyed
+        // with atexit, while the backend continues to process events
+        //
+        // It's never destroyed but that's fine
+        static std::string& buffer = *(new std::string{});
 
-        text.clear();
+        buffer.clear();
         if (!arg.empty())
         {
             constexpr auto surrounding
                 = get_surrounding_text<PatternStr, Field>();
 
-            text += surrounding.first;
+            buffer += surrounding.first;
             if constexpr (Field.type == PatternFieldType::Tags)
             {
                 // The arg is already the tags display name here
-                text += arg;
+                buffer += arg;
             }
             else
             {
-                append_named_fields(text, arg);
+                append_fields<false>(buffer, arg);
             }
-            text += surrounding.second;
+            buffer += surrounding.second;
         }
 
-        return std::make_tuple(std::string_view{ text });
+        return std::make_tuple(std::string_view{ buffer });
     }
     else
     {
@@ -940,37 +961,11 @@ constexpr decltype(auto) get_field(const LogEventData& data,
         static_assert(sizeof(int) == 0, "field is invalid");
 }
 
-// PatternFormatter is a template so we need to store them through a base class
-// pointer
-class PatternFormatterBase
-{
-  public:
-    virtual ~PatternFormatterBase() = default;
-
-    virtual void format(const LogEventData& data, std::string& out,
-                        const ColorConfig& colors) const
-        = 0;
-
-    virtual void format(const LogEventData& data, std::string& out) const = 0;
-
-    virtual std::unique_ptr<PatternFormatterBase> clone() const = 0;
-};
-
 template <StaticString PatternStr, size_t MaxFields = 16,
-          size_t MaxFmtStrLen = 1000>
-class PatternFormatter : public PatternFormatterBase
+          size_t MaxFmtStrLen = 512>
+class PatternFormatter : public Formatter
 {
   public:
-    void format(const LogEventData& data, std::string& out,
-                const ColorConfig& colors) const override
-    {
-        format_impl<true>(
-            data,
-            out,
-            colors,
-            std::make_index_sequence<_pattern_w_colors.field_count>{});
-    }
-
     void format(const LogEventData& data, std::string& out) const override
     {
         format_impl<false>(
@@ -980,10 +975,14 @@ class PatternFormatter : public PatternFormatterBase
             std::make_index_sequence<_pattern_w_colors.field_count>{});
     }
 
-    std::unique_ptr<PatternFormatterBase> clone() const override
+    void format_colored(const LogEventData& data, std::string& out,
+                        const ColorConfig& colors) const override
     {
-        return std::make_unique<
-            PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>(*this);
+        format_impl<true>(
+            data,
+            out,
+            colors,
+            std::make_index_sequence<_pattern_w_colors.field_count>{});
     }
 
   private:
@@ -1021,11 +1020,11 @@ class PatternFormatter : public PatternFormatterBase
     static_assert(_pattern_w_colors.error != ParsingError::InvalidFieldSyntax,
                   "pattern contains a field with invalid syntax");
     static_assert(_pattern_w_colors.error != ParsingError::TooManyFields,
-                  "pattern contains too many fields; use "
-                  "PAPPER_SET_LONG_PATTERN()");
+                  "pattern contains too many fields; increase the MaxFields "
+                  "template parameter for set_pattern<>");
     static_assert(_pattern_w_colors.error != ParsingError::ExceedsMaxFmtStrLen,
                   "pattern expands into a format string that exceeds the max; "
-                  "use PAPPER_SET_LONG_PATTERN()");
+                  "increase the MaxFmtStrLen for set_pattern<>");
 
     // Serves the same purpose as FMT_COMPILE but works for string_views and
     // takes UseColors

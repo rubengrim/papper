@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include "papper/detail/globals.h"
@@ -65,7 +66,7 @@ class TagSet
   public:
     consteval TagSet() {}
 
-    consteval TagSet(const Tag& tag) : _tag_ids{ tag.id() }, _n_tags{ 1 }
+    consteval TagSet(const Tag& tag) : _tag_ids{ tag.id() }, _tag_names{ tag.name() }, _n_tags{ 1 }
     {
         push_char_to_display_name(PAPPER_TAG_MARKER);
         for (char c : tag.name())
@@ -114,6 +115,11 @@ class TagSet
         return _tag_ids;
     }
 
+    constexpr std::span<const std::string_view> names() const
+    {
+        return { _tag_names, _n_tags };
+    }
+
     constexpr size_t n_tags() const
     {
         return _n_tags;
@@ -136,6 +142,7 @@ class TagSet
 
   private:
     TagId _tag_ids[PAPPER_MAX_TAGS_PER_EVENT] = {};
+    std::string_view _tag_names[PAPPER_MAX_TAGS_PER_EVENT] = {};
     char _display_name[PAPPER_MAX_TAG_SET_DISPLAY_SIZE] = {};
     size_t _n_tags = 0;
     size_t _display_name_size = 0;
@@ -152,6 +159,7 @@ consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs)
         }
 
         result._tag_ids[result._n_tags] = rhs._tag_ids[i];
+        result._tag_names[result._n_tags] = rhs._tag_names[i];
         result._n_tags++;
     }
 

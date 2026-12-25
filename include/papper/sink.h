@@ -1,12 +1,15 @@
 #pragma once
 
+#include <concepts>
 #include <fmt/format.h>
 
 #include <functional>
+#include <memory>
 
 #include "papper/color.h"
 #include "papper/detail/filter_core.h"
-#include "papper/detail/pattern.h"
+#include "papper/detail/formatter.h"
+#include "papper/detail/pattern_formatter.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
 #include "papper/util.h"
@@ -77,11 +80,18 @@ class Sink
                        nullptr);
     }
 
+    template <typename T>
+        requires std::derived_from<T, detail::Formatter>
+    auto set_formatter(T formatter)
+    {
+        set_formatter(std::make_unique<T>(std::move(formatter)));
+    }
+
     template <detail::StaticString PatternStr, size_t MaxFields = 16,
               size_t MaxFmtStrLen = 1000>
-    auto set_pattern()
+    auto set_formatter()
     {
-        set_pattern(
+        set_formatter(
             std::make_unique<detail::PatternFormatter<PatternStr,
                                                       MaxFields,
                                                       MaxFmtStrLen>>());
@@ -118,13 +128,14 @@ class Sink
                        nullptr);
     }
 
-  private:
+  protected:
     /* Members that can/must be overriden/defined by derived sink classes */
 
     virtual void write(const LogEventData&) = 0;
 
     virtual void flush() = 0;
 
+  private:
     // Called by SinkStore after construction to see if the sink has a valid
     // state or not
     //
@@ -153,11 +164,11 @@ class Sink
     {
         if (format_with_colors)
         {
-            _pattern_formatter->format(event, dest, _colors);
+            _formatter->format_colored(event, dest, _colors);
         }
         else
         {
-            _pattern_formatter->format(event, dest);
+            _formatter->format(event, dest);
         }
     }
 
@@ -181,13 +192,13 @@ class Sink
     // defaults
     void init_common_sink_members(
         const uint32_t id, LogLevel min_level, detail::FilterFn filter_fn,
-        std::unique_ptr<detail::PatternFormatterBase> pattern,
+        std::shared_ptr<const detail::Formatter> pattern,
         const ColorConfig& colors, bool colors_enabled)
     {
         _id = id;
         _min_level = min_level;
         _filter_fn = filter_fn;
-        _pattern_formatter = std::move(pattern);
+        _formatter = std::move(pattern);
         _colors = colors;
         _colors_enabled = colors_enabled;
     }
@@ -195,29 +206,16 @@ class Sink
     // Private overload for set_pattern() which takes an already created
     // formatter
     // Called by SinkStore
-    void set_pattern(std::unique_ptr<detail::PatternFormatterBase> formatter)
+    void set_formatter(std::shared_ptr<detail::Formatter> formatter)
     {
-        detail::PatternFormatterBase* formatter_raw = formatter.release();
-
-        detail::ControlEventResult result = run_on_backend(
+        run_on_backend(
             [](void* self, void* formatter, void*) {
-                // The sink takes ownership of the formatter pointer
-                std::unique_ptr<detail::PatternFormatterBase> formatter_unique{
-                    (detail::PatternFormatterBase*)formatter
-                };
-                ((Sink*)self)->_pattern_formatter
-                    = std::move(formatter_unique);
+                ((Sink*)self)->_formatter
+                    = *(std::shared_ptr<const detail::Formatter>*)formatter;
             },
             this,
-            formatter_raw,
+            &formatter,
             nullptr);
-
-        if (result == detail::ControlEventResult::NotProcessed)
-        {
-            // Callback never ran so the backend never took ownership of the
-            // formatter and we need to delete it
-            delete formatter_raw;
-        }
     }
 
   protected:
@@ -225,7 +223,7 @@ class Sink
     uint32_t _id;
     LogLevel _min_level;
     detail::FilterFn _filter_fn;
-    std::unique_ptr<detail::PatternFormatterBase> _pattern_formatter;
+    std::shared_ptr<const detail::Formatter> _formatter;
     ColorConfig _colors;
     bool _colors_enabled;
 };

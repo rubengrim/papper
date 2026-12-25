@@ -3,5 +3,6 @@
 - Aliasing penalties in Codec? (check quill Codec.h)
 - Aggregate min sink levels (and tag filters) from all sinks into the backend to be able to filter messages out earlier 
 - No-RTTI
+- check for max nbr of tags in TagPredicate constructor
 
 (sudo cpupower frequency-set -g performance)

@@ -1,7 +1,8 @@
 out/
 build/
-.DS_store/
 .cache/
+
+.DS_store
 
 */CMakeFiles/
 */cmake_install.cmake

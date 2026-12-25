@@ -93,6 +93,11 @@ TEST_SUITE("TagSet")
         constexpr TagSet empty_first = TagSet{} | a;
         CHECK(empty_first.display_name_sv() == "#net #db");
         constexpr TagSet both_empty = TagSet{} | TagSet{};
+        static_assert(both_empty.names().empty());
+        static_assert(all.names().size() == 4);
+        static_assert(all.names()[0] == "net" && all.names()[1] == "db"
+                      && all.names()[2] == "ui"
+                      && all.names()[3] == "unused");
         CHECK(both_empty.display_name_sv() == "");
     }
 
