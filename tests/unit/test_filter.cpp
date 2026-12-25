@@ -12,13 +12,21 @@ constexpr Tag net{ "net" };
 constexpr Tag db{ "db" };
 constexpr Tag ui{ "ui" };
 
-constexpr TagSet no_tags{};
-constexpr TagSet net_tags{ net };
-constexpr TagSet db_tags{ db };
-constexpr TagSet net_db_tags = net | db;
-constexpr TagSet all_tags = net | db | ui;
+// LogEventData refers to a view, which in turn points into a sized set, so both
+// need static storage
+constexpr detail::SizedTagSet<0> no_tags_set{ TagSet{} };
+constexpr detail::SizedTagSet<1> net_set{ net };
+constexpr detail::SizedTagSet<1> db_set{ db };
+constexpr detail::SizedTagSet<2> net_db_set{ net | db };
+constexpr detail::SizedTagSet<3> all_set{ net | db | ui };
 
-constexpr LogEventData make_event(LogLevel level, const TagSet& tags)
+constexpr TagSetView no_tags = no_tags_set.get_view();
+constexpr TagSetView net_tags = net_set.get_view();
+constexpr TagSetView db_tags = db_set.get_view();
+constexpr TagSetView net_db_tags = net_db_set.get_view();
+constexpr TagSetView all_tags = all_set.get_view();
+
+constexpr LogEventData make_event(LogLevel level, const TagSetView& tags)
 {
     return LogEventData{
         .level = level,

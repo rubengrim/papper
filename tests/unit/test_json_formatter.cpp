@@ -18,8 +18,10 @@ namespace
 
 constexpr Tag net{ "net" };
 constexpr Tag quoted{ "a \"b\"" };
-constexpr TagSet no_tags{};
-constexpr TagSet two_tags = net | quoted;
+constexpr detail::SizedTagSet<0> no_tags_set{ TagSet{} };
+constexpr detail::SizedTagSet<2> two_tags_set{ net | quoted };
+constexpr TagSetView no_tags = no_tags_set.get_view();
+constexpr TagSetView two_tags = two_tags_set.get_view();
 
 // Every key left out, so that tests can enable just what they need
 JsonConfig no_keys()
@@ -35,7 +37,7 @@ JsonConfig no_keys()
              .named_fields = "" };
 }
 
-LogEventData make_event(const TagSet& tags = no_tags)
+LogEventData make_event(const TagSetView& tags = no_tags)
 {
     using namespace std::chrono;
     return LogEventData{

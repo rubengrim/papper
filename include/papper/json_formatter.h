@@ -12,6 +12,7 @@
 #include "papper/level.h"
 #include "papper/string_helpers.h"
 #include "papper/structured_formatter.h"
+#include "papper/tag.h"
 
 namespace papper
 {
@@ -154,25 +155,6 @@ class JsonFormatter : public StructuredFormatter
         return key;
     }
 
-    void append_tags(std::string& out, const TagSet& tags) const
-    {
-        out += '[';
-
-        bool is_first = true;
-
-        for (const std::string_view name : tags.names())
-        {
-            if (!is_first)
-            {
-                out += ',';
-            }
-            is_first = false;
-            append_escaped_and_quoted(out, name);
-        }
-
-        out += ']';
-    }
-
     bool is_reserved_key(const std::string_view key) const
     {
         return key == _keys.timestamp || key == _keys.level
@@ -204,6 +186,26 @@ class JsonFormatter : public StructuredFormatter
         }
 
         return key;
+    }
+
+    void append_tags(std::string& out, const TagSetView& tags) const
+    {
+        out += '[';
+
+        bool is_first = true;
+
+        for (const std::string_view name : tags.names())
+        {
+            if (!is_first)
+            {
+                out += ',';
+            }
+
+            is_first = false;
+            append_escaped_and_quoted(out, name);
+        }
+
+        out += ']';
     }
 
     std::string_view level_name(LogLevel level) const

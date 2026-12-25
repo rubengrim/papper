@@ -390,10 +390,10 @@ class Backend
         bool has_exclusive_tag = false;
         if (!_exclusive_tags.empty())
         {
-            const TagId* tag_ids = event_data.tags.get_ids();
-            for (size_t i = 0; i < event_data.tags.n_tags(); i++)
+            const std::span<const TagId> tag_ids = event_data.tags.get_ids();
+            for (const TagId& id : tag_ids)
             {
-                auto it = _exclusive_tags.find(tag_ids[i]);
+                auto it = _exclusive_tags.find(id);
                 if (it != _exclusive_tags.end())
                 {
                     allowed_sinks |= it->second;

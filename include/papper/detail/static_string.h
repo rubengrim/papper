@@ -21,7 +21,7 @@ struct StaticString
     }
 };
 
-template <std::size_t N>
+template <size_t N>
 StaticString(const char (&)[N]) -> StaticString<N - 1>;
 
 }

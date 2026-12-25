@@ -32,14 +32,6 @@ are in `include/papper/detail/`. `todo.txt` is the maintainer's own notes.
 
 ## Architecture
 
-```
-logging thread                         backend thread
-PAPPER_INFO(...)                       poll all thread queues
-  -> encode args with Codec<T>           -> decode args and format message
-  -> per-thread SPSC Queue     ------>   -> Sink::try_write (level + filter)
-                                         -> Sink::write (PatternFormatter, I/O)
-```
-
 - **Frontend** (`detail/frontend.h`): each call site has `constexpr` static data
   with a pointer to a decoding function that knows the argument types. Events
   carry a pointer to that data, a timestamp and the encoded arguments.
@@ -55,9 +47,11 @@ PAPPER_INFO(...)                       poll all thread queues
   through the queue for the backend to run
 - **Sinks** (`sink.h`, `detail/sink_store.h`): `SinkStore` owns all sinks and the
   defaults for new ones. Creating a sink does not activate it. That takes
-  `set_sinks()` or `register_sink()`.
-- **Patterns** (`detail/pattern_formatter.h`): parsed at compile time, with errors reported
-  through `static_assert`.
+  `set_sinks()` or `register_sink()`. Available sinks are ConsoleSink and FileSink
+- **Formatters** (`detail/formatter.h`): Every sink has a formatter which formats 
+  log events to text. There are currently two available formatters: PatternFormatter 
+  which writes log events according to a pattern string (parsed at compile time), and
+  JsonFormatter which formats to json.
 - **Named fields** (`detail/field.h`): used for structured logging. They must
   be passed after all format arguments in the log macro.
 

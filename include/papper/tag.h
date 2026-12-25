@@ -1,10 +1,12 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
 
 #include "papper/detail/globals.h"
+#include "papper/string_helpers.h"
 
 namespace papper
 {
@@ -27,6 +29,9 @@ constexpr TagId fnv1a_hash(std::string_view s) noexcept
     }
     return h;
 }
+
+template <uint16_t N>
+class SizedTagSet;
 
 }
 
@@ -63,89 +68,28 @@ class Tag
 
 class TagSet
 {
+    template <uint16_t>
+    friend class detail::SizedTagSet;
+
   public:
     consteval TagSet() {}
 
-    consteval TagSet(const Tag& tag) : _tag_ids{ tag.id() }, _tag_names{ tag.name() }, _n_tags{ 1 }
+    consteval TagSet(const Tag& tag)
+        : _tag_ids{ tag.id() }, _tag_names{ tag.name() }, _n_tags{ 1 }
     {
-        push_char_to_display_name(PAPPER_TAG_MARKER);
-        for (char c : tag.name())
-        {
-            push_char_to_display_name(c);
-        }
     }
 
-    consteval void push_char_to_display_name(char c)
-    {
-        // TODO: throw?
-        if (_display_name_size < PAPPER_MAX_TAG_SET_DISPLAY_SIZE)
-        {
-            _display_name[_display_name_size++] = c;
-        }
-    }
-
-    consteval void push_to_display_name(std::string_view str)
-    {
-        if (str.empty())
-        {
-            return;
-        }
-
-        for (char c : str)
-        {
-            push_char_to_display_name(c);
-        }
-    }
-
-    constexpr std::string_view display_name_sv() const
-    {
-        return { _display_name, _display_name_size };
-    }
-
-    friend consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs);
-
-    // Returns whether or not the tags contain the given tag
-    constexpr bool contains(const Tag& tag) const
-    {
-        return contains(tag.id());
-    }
-
-    constexpr const TagId* get_ids() const
-    {
-        return _tag_ids;
-    }
-
-    constexpr std::span<const std::string_view> names() const
-    {
-        return { _tag_names, _n_tags };
-    }
-
-    constexpr size_t n_tags() const
+    consteval size_t n_tags() const
     {
         return _n_tags;
     }
 
-    // Returns whether or not the tags contain the given tag id
-    constexpr bool contains(const TagId tag_id) const
-    {
-        for (size_t i = 0; i < _n_tags; i++)
-        {
-            TagId id = _tag_ids[i];
-            if (tag_id == id)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    friend consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs);
 
   private:
     TagId _tag_ids[PAPPER_MAX_TAGS_PER_EVENT] = {};
     std::string_view _tag_names[PAPPER_MAX_TAGS_PER_EVENT] = {};
-    char _display_name[PAPPER_MAX_TAG_SET_DISPLAY_SIZE] = {};
     size_t _n_tags = 0;
-    size_t _display_name_size = 0;
 };
 
 consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs)
@@ -163,13 +107,85 @@ consteval TagSet operator|(const TagSet& lhs, const TagSet& rhs)
         result._n_tags++;
     }
 
-    if (lhs._n_tags > 0 && rhs._n_tags > 0)
-    {
-        result.push_char_to_display_name(' ');
-    }
-    result.push_to_display_name(rhs.display_name_sv());
-
     return result;
 }
+
+class TagSetView
+{
+  public:
+    consteval TagSetView(const TagId* ids, const std::string_view* names,
+                         const uint16_t n_tags)
+        : _tag_ids{ ids }, _tag_names{ names }, _n_tags{ n_tags }
+    {
+    }
+
+    constexpr std::span<const TagId> get_ids() const
+    {
+        return { _tag_ids, _n_tags };
+    }
+
+    constexpr std::span<const std::string_view> names() const
+    {
+        return { _tag_names, _n_tags };
+    }
+
+    constexpr uint16_t n_tags() const
+    {
+        return _n_tags;
+    }
+
+    // Returns whether or not the tag set contains the given tag
+    constexpr bool contains(const Tag& tag) const
+    {
+        return contains(tag.id());
+    }
+
+    // Returns whether or not the tag set contains the given tag
+    constexpr bool contains(const TagId tag_id) const
+    {
+        for (size_t i = 0; i < _n_tags; i++)
+        {
+            if (tag_id == _tag_ids[i])
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+  private:
+    const TagId* _tag_ids;
+    const std::string_view* _tag_names;
+    const uint16_t _n_tags;
+};
+
+}
+
+namespace papper::detail
+{
+
+template <uint16_t N>
+class SizedTagSet
+{
+  public:
+    consteval SizedTagSet(const TagSet& tag_set)
+    {
+        for (size_t i = 0; i < tag_set._n_tags; i++)
+        {
+            _tag_ids[i] = tag_set._tag_ids[i];
+            _tag_names[i] = tag_set._tag_names[i];
+        }
+    }
+
+    consteval TagSetView get_view() const
+    {
+        return TagSetView{ _tag_ids.data(), _tag_names.data(), N };
+    }
+
+  private:
+    std::array<TagId, N> _tag_ids;
+    std::array<std::string_view, N> _tag_names;
+};
 
 }

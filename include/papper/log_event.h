@@ -19,7 +19,7 @@ namespace papper
 struct LogEventData
 {
     LogLevel level;
-    const TagSet& tags;
+    const TagSetView& tags;
     std::string_view thread_name;
     TimePoint timepoint;
     std::string_view filename;

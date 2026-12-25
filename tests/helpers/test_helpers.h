@@ -47,9 +47,9 @@ namespace papper_test
 struct CapturedEvent
 {
     papper::LogLevel level;
-    // TagSets always live in static storage at the call site, so keeping a
+    // TagSetViews always live in static storage at the call site, so keeping a
     // pointer is safe
-    const papper::TagSet* tags;
+    const papper::TagSetView* tags;
     std::string thread_name;
     papper::TimePoint timepoint;
     std::string filename;

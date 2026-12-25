@@ -338,7 +338,15 @@ TEST_CASE("EventHeader decodes the field by field encoding")
     using papper::detail::CallSiteStaticData;
     using papper::detail::EventHeader;
 
-    static constexpr CallSiteStaticData static_data{};
+    static constexpr papper::detail::SizedTagSet<0> no_tags{
+        papper::TagSet{}
+    };
+    static constexpr CallSiteStaticData static_data{
+        .level = papper::LogLevel::Info,
+        .tags = no_tags.get_view(),
+        .decoding_fn = nullptr,
+        .location = {},
+    };
 
     // The frontend encodes the header element by element
     std::vector<std::byte> buffer(sizeof(EventHeader));

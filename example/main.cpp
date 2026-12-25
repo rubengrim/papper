@@ -37,5 +37,8 @@ int main()
 
     papper::set_formatter<PAPPER_DEFAULT_FORMATTER_PATTERN>();
 
-    PAPPER_DEBUG(tag1 | tag2, "msg {}", 2.0f, papper::field("namn", 2.0f));
+    PAPPER_DEBUG(tag1 | tag2,
+                 "size: {}",
+                 sizeof(papper::TagSetView),
+                 papper::field("namn", 2.0f));
 }

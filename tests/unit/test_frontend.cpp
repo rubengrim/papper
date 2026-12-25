@@ -205,13 +205,14 @@ TEST_SUITE("Frontend")
         static_assert(!is_tags_v<std::string_view>);
 
         constexpr TagSet from_tag
-            = get_tag_bundle<true>([]() -> const Tag& { return tag; });
-        static_assert(from_tag.contains(tag));
+            = get_tag_set<true>([]() -> const Tag& { return tag; });
+        static_assert(from_tag.n_tags() == 1);
+        static constexpr SizedTagSet<from_tag.n_tags()> sized{ from_tag };
+        CHECK(sized.get_view().contains(tag));
 
         constexpr TagSet empty
-            = get_tag_bundle<false>([]() { return "a format string"; });
-        static_assert(!empty.contains(tag));
-        CHECK(empty.n_tags() == 0);
+            = get_tag_set<false>([]() { return "a format string"; });
+        static_assert(empty.n_tags() == 0);
 
         static_assert(
             get_fmt_str<false>([] { return "first"; }, [] { return "second"; })

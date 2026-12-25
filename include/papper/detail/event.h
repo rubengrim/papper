@@ -15,7 +15,7 @@ namespace papper::detail
 struct CallSiteStaticData
 {
     LogLevel level;
-    TagSet tags;
+    TagSetView tags;
     void (*decoding_fn)(std::string&, std::string&, std::span<NamedField>&,
                         const std::byte*&);
     std::source_location location;

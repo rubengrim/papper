@@ -17,11 +17,13 @@
 
 #include "papper/color.h"
 #include "papper/detail/formatter.h"
+#include "papper/detail/globals.h"
 #include "papper/detail/static_string.h"
 #include "papper/detail/time_format.h"
 #include "papper/field.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
+#include "papper/tag.h"
 
 namespace papper::detail
 {
@@ -779,6 +781,23 @@ constexpr std::pair<std::string_view, std::string_view> get_surrounding_text()
     }
 }
 
+inline void append_tags(std::string& out, const TagSetView& tags)
+{
+    bool is_first = true;
+
+    for (const std::string_view name : tags.names())
+    {
+        if (!is_first)
+        {
+            out += ' ';
+        }
+
+        is_first = false;
+        out += PAPPER_TAG_MARKER;
+        out += name;
+    }
+}
+
 // Some arguments need to be processed and/or expanded into multiple arguments,
 // which happens here
 template <StaticString PatternStr, PatternField Field, typename ArgType>
@@ -819,22 +838,30 @@ auto expand_and_process_arg(const ArgType& arg)
         static std::string& buffer = *(new std::string{});
 
         buffer.clear();
-        if (!arg.empty())
-        {
-            constexpr auto surrounding
-                = get_surrounding_text<PatternStr, Field>();
 
-            buffer += surrounding.first;
-            if constexpr (Field.type == PatternFieldType::Tags)
+        if constexpr (Field.type == PatternFieldType::Tags)
+        {
+            if (arg.n_tags() > 0)
             {
-                // The arg is already the tags display name here
-                buffer += arg;
+                constexpr auto surrounding
+                    = get_surrounding_text<PatternStr, Field>();
+
+                buffer += surrounding.first;
+                append_tags(buffer, arg);
+                buffer += surrounding.second;
             }
-            else
+        }
+        else
+        {
+            if (!arg.empty())
             {
+                constexpr auto surrounding
+                    = get_surrounding_text<PatternStr, Field>();
+
+                buffer += surrounding.first;
                 append_fields<false>(buffer, arg);
+                buffer += surrounding.second;
             }
-            buffer += surrounding.second;
         }
 
         return std::make_tuple(std::string_view{ buffer });
@@ -938,7 +965,7 @@ constexpr decltype(auto) get_field(const LogEventData& data,
     if constexpr (Field.type == PatternFieldType::Level)
         return (level_to_name<Field>(data.level));
     else if constexpr (Field.type == PatternFieldType::Tags)
-        return (data.tags.display_name_sv());
+        return (data.tags);
     else if constexpr (Field.type == PatternFieldType::NamedFields)
         return (data.named_fields);
     else if constexpr (Field.type == PatternFieldType::Color)

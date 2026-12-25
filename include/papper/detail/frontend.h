@@ -658,7 +658,7 @@ constexpr bool is_tags_v = std::is_same_v<std::remove_cvref_t<T>, Tag>
                            || std::is_same_v<std::remove_cvref_t<T>, TagSet>;
 
 template <bool ArgIsTags, typename ArgF>
-consteval TagSet get_tag_bundle(ArgF arg)
+consteval TagSet get_tag_set(ArgF arg)
 {
     if constexpr (ArgIsTags)
     {
@@ -666,6 +666,7 @@ consteval TagSet get_tag_bundle(ArgF arg)
     }
     else
     {
+        // No tags, return empty set
         return TagSet{};
     }
 }
@@ -693,9 +694,13 @@ consteval TagSet get_tag_bundle(ArgF arg)
     {                                                                         \
         static constexpr bool is_tags                                         \
             = papper::detail::is_tags_v<decltype(tags_or_fmt_str)>;           \
-        static constexpr papper::TagSet tags                                  \
-            = papper::detail::get_tag_bundle<is_tags>(                        \
+        static constexpr papper::TagSet tag_set                               \
+            = papper::detail::get_tag_set<is_tags>(                           \
                 [&]() -> decltype(auto) { return (tags_or_fmt_str); });       \
+        static constexpr papper::detail::SizedTagSet<tag_set.n_tags()>        \
+            sized_tag_set{ tag_set };                                         \
+        static constexpr papper::TagSetView tag_set_view                      \
+            = sized_tag_set.get_view();                                       \
         static constexpr std::string_view fmt_str                             \
             = papper::detail::get_fmt_str<is_tags>(                           \
                 [&]() -> decltype(auto) { return (tags_or_fmt_str); },        \
@@ -706,7 +711,7 @@ consteval TagSet get_tag_bundle(ArgF arg)
             = PAPPER_COMPILE_STRING(fmt_str);                                 \
         static constexpr papper::detail::CallSiteStaticData static_data = {   \
             level,                                                            \
-            tags,                                                             \
+            tag_set_view,                                                     \
             decltype(papper::detail::get_decoding_fn<is_tags>(                \
                 compile_fmt_str __VA_OPT__(, ) __VA_ARGS__))::value,          \
             std::source_location::current(),                                  \
