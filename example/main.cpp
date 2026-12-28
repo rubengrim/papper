@@ -20,13 +20,13 @@
 
 int main()
 {
-    constexpr papper::Tag tag1{ "life" };
-    constexpr papper::Tag tag2{ "kind" };
+    constexpr papper::Tag tag1{ "tag1" };
+    constexpr papper::Tag tag2{ "tag2" };
 
     // PAPPER_TRACE(tag1 | tag2, "msg {}", 1, papper::field("namn", "ruben"));
 
-    papper::get_default_sink()->set_formatter(papper::JsonFormatter{
-        papper::JsonConfig{ .flatten_named_fields = false } });
+    // papper::get_default_sink()->set_formatter(papper::JsonFormatter{
+    //     papper::JsonConfig{ .flatten_named_fields = false } });
 
     PAPPER_DEBUG(
         tag1 | tag2,

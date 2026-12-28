@@ -1,6 +1,11 @@
 #pragma once
 
-#include "papper/detail/control_event.h"
+namespace papper::detail
+{
+
+enum class ControlEventResult;
+
+}
 
 namespace papper
 {

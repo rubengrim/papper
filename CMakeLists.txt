@@ -13,7 +13,6 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(fmt)
 
-set(PAPPER_MAX_NUM_SINKS 64 CACHE STRING "Maximum number of sinks")
 set(PAPPER_MAX_TAGS_PER_EVENT 16 CACHE STRING
   "Maximum number of tags in a log call or tag filter")
 option(PAPPER_DISABLE_DIAGNOSTICS
@@ -42,7 +41,6 @@ target_compile_options(papper PRIVATE -Wall -Wextra)
 
 target_compile_definitions(papper
   PUBLIC
-    PAPPER_MAX_NUM_SINKS=${PAPPER_MAX_NUM_SINKS}
     PAPPER_MAX_TAGS_PER_EVENT=${PAPPER_MAX_TAGS_PER_EVENT}
     $<$<BOOL:${PAPPER_DISABLE_DIAGNOSTICS}>:PAPPER_DISABLE_DIAGNOSTICS>
 )

@@ -23,6 +23,8 @@ class Backend;
 namespace papper
 {
 
+using SinkId = uint32_t;
+
 class Sink
 {
     friend class detail::SinkStore;
@@ -31,7 +33,9 @@ class Sink
   public:
     Sink() {}
 
-    uint32_t get_id() const
+    // The id belongs to the name of the sink, so a sink that is created with
+    // the same name as a removed sink also gets the same id
+    SinkId get_id() const
     {
         return _id;
     }
@@ -137,8 +141,8 @@ class Sink
     // Called by SinkStore after construction to see if the sink has a valid
     // state or not
     //
-    // Return false to make get_or_create_sink() reject the sink and
-    // return a nullptr instead of the sink pointer
+    // Return false if the sink is invalid to make get_or_create_sink() reject
+    // it and return a nullptr instead of the sink pointer
     //
     // The reason for the sink being invalid can be written to the passed
     // string
@@ -188,7 +192,7 @@ class Sink
 
     // Must be called by SinkStore after this sink has been constructed to set
     // defaults
-    void init_common_sink_members(const uint32_t id, LogLevel min_level,
+    void init_common_sink_members(SinkId id, LogLevel min_level,
                                   FilterFn filter_fn,
                                   std::shared_ptr<const Formatter> pattern,
                                   const ColorConfig& colors,
@@ -219,7 +223,7 @@ class Sink
 
   protected:
     // These are initialized by SinkStore via init_common_sink_members()
-    uint32_t _id;
+    SinkId _id;
     LogLevel _min_level;
     FilterFn _filter_fn;
     std::shared_ptr<const Formatter> _formatter;

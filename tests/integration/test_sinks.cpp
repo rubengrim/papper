@@ -2,10 +2,12 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "helpers/test_helpers.h"
 #include "papper/console_sink.h"
@@ -95,6 +97,27 @@ class FileProbeSink final : public papper::Sink
     const std::filesystem::path path;
     std::mutex mutex;
     std::vector<std::string> seen;
+};
+
+// Sink that records which thread destroys it
+class DestructionProbeSink final : public papper::Sink
+{
+  public:
+    explicit DestructionProbeSink(std::thread::id* destroyed_by)
+        : destroyed_by{ destroyed_by }
+    {
+    }
+
+    ~DestructionProbeSink()
+    {
+        *destroyed_by = std::this_thread::get_id();
+    }
+
+    void write(const papper::LogEventData&) override {}
+    void flush() override {}
+
+  private:
+    std::thread::id* const destroyed_by;
 };
 
 } // namespace
@@ -273,6 +296,131 @@ TEST_SUITE("Sinks")
         CHECK(inactive->size() == 0);
     }
 
+    TEST_CASE("remove_sink")
+    {
+        const std::string name = unique_name("removed");
+        auto other = make_sink();
+        auto sink = papper::get_or_create_sink<TestSink>(name);
+        REQUIRE(sink != nullptr);
+
+        SUBCASE("deactivates only the removed sink")
+        {
+            papper::set_sinks(sink, other);
+            PAPPER_INFO("before");
+            papper::remove_sink(sink);
+            PAPPER_INFO("after");
+            sync_backend();
+
+            CHECK(sink->messages() == std::vector<std::string>{ "before" });
+            CHECK(other->messages()
+                  == std::vector<std::string>{ "before", "after" });
+        }
+
+        SUBCASE("makes the name available for a new sink of any type")
+        {
+            papper::remove_sink(sink);
+
+            auto replacement
+                = papper::get_or_create_sink<PrefixSink>(name, "", 1);
+            REQUIRE(replacement != nullptr);
+            // The id belongs to the name
+            CHECK(replacement->get_id() == sink->get_id());
+            CHECK(make_sink()->get_id() > replacement->get_id());
+
+            // Removing the old sink again must not affect the new one, even
+            // though they have the same id
+            papper::set_sinks(replacement);
+            papper::remove_sink(sink);
+            CHECK(papper::get_or_create_sink<PrefixSink>(name, "", 1)
+                  == replacement);
+            PAPPER_INFO("still active");
+            sync_backend();
+            CHECK(replacement->get_lines()
+                  == std::vector<std::string>{ "still active" });
+        }
+
+        SUBCASE("the old sink is flushed when replaced by one with its id")
+        {
+            papper::set_backend_flush_interval(std::chrono::hours{ 1 });
+            papper::remove_sink(sink);
+            auto replacement = papper::get_or_create_sink<TestSink>(name);
+            REQUIRE(replacement->get_id() == sink->get_id());
+
+            // Activate the old sink again to be able to replace it directly
+            papper::set_sinks(sink);
+            const size_t before = sink->flush_count();
+            papper::set_sinks(replacement);
+            CHECK(sink->flush_count() == before + 1);
+
+            PAPPER_INFO("new");
+            sync_backend();
+            CHECK(sink->messages().empty());
+            CHECK(replacement->messages()
+                  == std::vector<std::string>{ "new" });
+            papper::set_backend_flush_interval(std::chrono::seconds{ 2 });
+        }
+
+        SUBCASE("global configuration no longer applies to the sink")
+        {
+            papper::remove_sink(sink);
+            papper::set_min_level(LogLevel::Error);
+            papper::set_sinks(sink, other);
+            PAPPER_INFO("info");
+            papper::set_min_level(LogLevel::Trace);
+            sync_backend();
+
+            // The sink can still be used through existing pointers
+            CHECK(sink->messages() == std::vector<std::string>{ "info" });
+            CHECK(other->messages().empty());
+            papper::unregister_sink(sink);
+        }
+
+        SUBCASE("destroys the sink on the calling thread")
+        {
+            std::thread::id destroyed_by;
+            auto probe = papper::get_or_create_sink<DestructionProbeSink>(
+                unique_name(), &destroyed_by);
+            REQUIRE(probe != nullptr);
+            papper::set_sinks(probe);
+            PAPPER_INFO("message");
+            REQUIRE(destroyed_by == std::thread::id{});
+
+            papper::remove_sink(std::move(probe));
+            CHECK(destroyed_by == std::this_thread::get_id());
+        }
+
+        SUBCASE("a FileSink can be replaced by one that appends to its file")
+        {
+            TempDir dir;
+            const auto path = dir.file("replaced.log");
+            const std::string file_sink_name = unique_name();
+
+            for (const char* message : { "first", "second" })
+            {
+                auto file_sink = papper::get_or_create_sink<papper::FileSink>(
+                    file_sink_name, path, false);
+                REQUIRE(file_sink != nullptr);
+                file_sink->set_formatter<"{message}">();
+                papper::set_sinks(file_sink);
+                PAPPER_INFO("{}", message);
+                papper::remove_sink(std::move(file_sink));
+            }
+
+            CHECK(read_lines(path)
+                  == std::vector<std::string>{ "first", "second" });
+        }
+
+        SUBCASE("ignores nullptr with a warning")
+        {
+            DiagnosticCapture diagnostics;
+            papper::remove_sink(nullptr);
+            CHECK(diagnostics.count(
+                      papper::diagnostics::DiagnosticLevel::Warning)
+                  == 1);
+            CHECK(diagnostics.contains("remove_sink()"));
+        }
+    }
+
     TEST_CASE("nullptr sinks are rejected with a warning")
     {
         auto sink = make_only_sink();
@@ -313,6 +461,55 @@ TEST_SUITE("Sinks")
         auto sink = make_only_sink();
         const size_t before = sink->flush_count();
         CHECK(wait_until([&] { return sink->flush_count() > before; }));
+    }
+
+    TEST_CASE("sinks are flushed when they are deactivated")
+    {
+        // Keep the periodic flush from interfering
+        papper::set_backend_flush_interval(std::chrono::hours{ 1 });
+
+        auto sink = make_sink();
+        auto other = make_sink();
+        papper::set_sinks(sink, other);
+        const size_t before = sink->flush_count();
+        const size_t other_before = other->flush_count();
+
+        SUBCASE("by unregister_sink")
+        {
+            papper::unregister_sink(sink);
+            CHECK(sink->flush_count() == before + 1);
+
+            // Already inactive
+            papper::unregister_sink(sink);
+            CHECK(sink->flush_count() == before + 1);
+        }
+
+        SUBCASE("by set_sinks")
+        {
+            papper::set_sinks(other);
+            CHECK(sink->flush_count() == before + 1);
+        }
+
+        // Sinks that stay active don't need to be flushed
+        CHECK(other->flush_count() == other_before);
+
+        SUBCASE("so a FileSink doesn't lose buffered lines")
+        {
+            TempDir dir;
+            const auto path = dir.file("deactivated.log");
+            auto file_sink = papper::get_or_create_sink<papper::FileSink>(
+                unique_name(), path);
+            REQUIRE(file_sink != nullptr);
+            file_sink->set_formatter<"{message}">();
+            papper::set_sinks(file_sink);
+
+            PAPPER_INFO("buffered");
+            papper::set_sinks(other);
+
+            CHECK(read_lines(path) == std::vector<std::string>{ "buffered" });
+        }
+
+        papper::set_backend_flush_interval(std::chrono::seconds{ 2 });
     }
 
     TEST_CASE("FileSink")
@@ -414,8 +611,8 @@ TEST_SUITE("Sinks")
             // reaches the flush size
             sink->set_flush_buffer_size(20);
 
-            // The probe is created after the file sink so it has a higher id
-            // and receives each event right after the file sink
+            // The probe is passed after the file sink to set_sinks(), so it
+            // receives each event right after the file sink
             auto probe = papper::get_or_create_sink<FileProbeSink>(
                 unique_name(), path);
             REQUIRE(probe != nullptr);

@@ -1,12 +1,14 @@
 #pragma once
 
 #include <atomic>
-#include <bitset>
 #include <chrono>
 #include <cstddef>
+#include <memory>
+#include <vector>
 
 #include "papper/codec.h"
 #include "papper/detail/event.h"
+#include "papper/sink.h"
 #include "papper/tag.h"
 
 namespace papper::detail
@@ -112,17 +114,13 @@ enum class ControlEventResult
 
 struct SinkEventData
 {
-    // A 1 at bit i of the mask means that the sink with id i is selected
-    // Whether "selected" means that it should be registered, unregistered or
-    // anything else is up to the event type
-    const std::bitset<PAPPER_MAX_NUM_SINKS>* sink_id_mask;
+    const std::vector<std::shared_ptr<Sink>>* sinks;
 };
 
 struct TagExclusivityEventData
 {
     TagId tag_id;
-    // The tag is exclusive to all sinks selected in the mask
-    const std::bitset<PAPPER_MAX_NUM_SINKS>* sink_id_mask;
+    const std::vector<uint32_t>* sink_ids;
 };
 
 struct SetThreadNameEventData

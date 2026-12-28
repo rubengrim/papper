@@ -63,8 +63,8 @@ add_test(NAME unit COMMAND papper-unit-tests)
 # Integration tests
 #
 # Test through the public API with the real backend running. The backend and
-# the sink store are process-wide singletons (and the sink store holds at most
-# 64 sinks), so each area gets its own executable / process.
+# the sink store are process-wide singletons, so each area gets its own
+# executable / process.
 # ---------------------------------------------------------------------------
 function(papper_integration_test name)
   add_executable(papper-test-${name} integration/test_${name}.cpp)
@@ -83,7 +83,8 @@ papper_integration_test(compile_time_level)
 # Second translation unit with every level compiled out
 target_sources(papper-test-compile_time_level PRIVATE
   integration/test_compile_time_level_off.cpp)
-papper_integration_test(sink_limit)
+papper_integration_test(many_sinks)
+papper_integration_test(remove_default_sink)
 papper_integration_test(shutdown)
 
 # Helper program that the shutdown tests run as a subprocess, since they need

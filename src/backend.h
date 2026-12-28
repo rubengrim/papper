@@ -1,26 +1,27 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
-#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include "papper/codec.h"
 #include "papper/console_sink.h"
 #include "papper/detail/control_event.h"
 #include "papper/detail/event.h"
 #include "papper/detail/frontend.h"
-#include "papper/detail/globals.h"
 #include "papper/detail/queue.h"
 #include "papper/detail/sink_store.h"
 #include "papper/detail/static_ref.h"
@@ -236,6 +237,65 @@ class Backend
         }
     }
 
+    bool sink_is_active(const Sink& sink) const
+    {
+        for (const auto& s : _active_sinks)
+        {
+            // Sinks are compared by pointer and not by id, since a sink that
+            // replaces a removed one with the same name also has the same id
+            if (s.get() == &sink)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void set_sinks(const std::vector<std::shared_ptr<Sink>>& sinks)
+    {
+        const std::vector<std::shared_ptr<Sink>> previous_sinks
+            = std::move(_active_sinks);
+        _active_sinks.clear();
+
+        for (const auto& sink : sinks)
+        {
+            register_sink(sink);
+        }
+
+        // Flush any sinks that may have been deactiveated from this
+        // set_sinks() call
+        for (const auto& sink : previous_sinks)
+        {
+            if (!sink_is_active(*sink))
+            {
+                sink->flush();
+            }
+        }
+    }
+
+    void register_sink(std::shared_ptr<Sink> sink)
+    {
+        if (!sink_is_active(*sink))
+        {
+            _active_sinks.push_back(sink);
+        }
+    }
+
+    void unregister_sink(std::shared_ptr<Sink> sink)
+    {
+        for (size_t i = 0; i < _active_sinks.size(); i++)
+        {
+            if (_active_sinks[i] == sink)
+            {
+                // See set_sinks() for why this is needed
+                _active_sinks[i]->flush();
+                _active_sinks.erase(_active_sinks.begin() + i);
+                return;
+            }
+        }
+    }
+
     void read_and_process_control_event(const std::byte* buffer,
                                         ThreadContext* context)
     {
@@ -274,23 +334,20 @@ class Backend
             break;
         }
         case ControlEventType::SetSinks: {
-            _active_sinks_mask = *event.sink.sink_id_mask;
-            rebuild_active_sink_list();
+            set_sinks(*event.sink.sinks);
             break;
         }
         case ControlEventType::RegisterSink: {
-            _active_sinks_mask |= *event.sink.sink_id_mask;
-            rebuild_active_sink_list();
+            register_sink(event.sink.sinks->front());
             break;
         }
         case ControlEventType::UnregisterSink: {
-            _active_sinks_mask &= ~(*event.sink.sink_id_mask);
-            rebuild_active_sink_list();
+            unregister_sink(event.sink.sinks->front());
             break;
         }
         case ControlEventType::SetTagExclusivity: {
             _exclusive_tags[event.tag_exclusivity.tag_id]
-                = *event.tag_exclusivity.sink_id_mask;
+                = *event.tag_exclusivity.sink_ids;
             break;
         }
         case ControlEventType::ClearTagExclusivity: {
@@ -380,13 +437,13 @@ class Backend
             .message = _log_message_formatting_buffer,
         };
 
-        // Create a sink mask of the allowed sinks for this event given the
+        // Collect the ids of the allowed sinks for this event given the
         // exclusiveness of each tag
         //
         // Note that this creates the union of what each tag wants, so if an
         // event has two tags which are exclusive to different sinks, the event
         // will be sent to both sinks
-        std::bitset<PAPPER_MAX_NUM_SINKS> allowed_sinks;
+        _allowed_sink_ids.clear();
         bool has_exclusive_tag = false;
         if (!_exclusive_tags.empty())
         {
@@ -396,20 +453,20 @@ class Backend
                 auto it = _exclusive_tags.find(id);
                 if (it != _exclusive_tags.end())
                 {
-                    allowed_sinks |= it->second;
+                    _allowed_sink_ids.insert(_allowed_sink_ids.end(),
+                                             it->second.begin(),
+                                             it->second.end());
                     has_exclusive_tag = true;
                 }
             }
-        }
-        if (!has_exclusive_tag)
-        {
-            allowed_sinks.set();
         }
 
         // Write the event to every active sink
         for (auto& sink : _active_sinks)
         {
-            if (allowed_sinks[sink->get_id()])
+            if (!has_exclusive_tag
+                || std::ranges::find(_allowed_sink_ids, sink->get_id())
+                       != _allowed_sink_ids.end())
             {
                 sink->try_write(event_data);
             }
@@ -567,23 +624,6 @@ class Backend
         } while (processed_events_this_iter);
     }
 
-    // Rebuilds the list of active sinks from the mask of sink ids
-    void rebuild_active_sink_list()
-    {
-        _active_sinks.clear();
-        const SinkStore& sink_store = SinkStore::get_or_create_instance();
-
-        // Loop through all bits of the mask and if a bit is 1 that sink is
-        // active and should be stored
-        for (int id = 0; id < PAPPER_MAX_NUM_SINKS; id++)
-        {
-            if (_active_sinks_mask[id])
-            {
-                _active_sinks.push_back(sink_store.get_sink_by_id(id));
-            }
-        }
-    }
-
     void flush_all_sinks() const
     {
         for (auto& s : _active_sinks)
@@ -610,8 +650,7 @@ class Backend
             auto default_sink
                 = SinkStore::get_or_create_instance()
                       .get_or_create_sink<ConsoleSink>("papper_default_sink");
-            _active_sinks_mask = pack_sinks_into_id_mask(default_sink);
-            rebuild_active_sink_list();
+            _active_sinks = { default_sink };
 
             uint64_t last_clock_resync = 0;
             uint64_t last_flush = 0;
@@ -650,19 +689,22 @@ class Backend
   private:
     std::atomic<State> _state = State::NotStarted;
     std::atomic<ThreadContextNode*> _head = nullptr;
-    // A 1 at bit i of the mask means that sink with id i is active
-    std::bitset<PAPPER_MAX_NUM_SINKS> _active_sinks_mask;
-    std::vector<std::shared_ptr<Sink>> _active_sinks;
-    std::unordered_map<TagId, std::bitset<PAPPER_MAX_NUM_SINKS>>
-        _exclusive_tags;
     Clock _clock;
-    std::string _log_message_formatting_buffer;
-    std::string _named_field_formatting_buffer;
+
     std::chrono::nanoseconds _flush_interval = std::chrono::seconds{ 2 };
     std::chrono::nanoseconds _clock_resync_interval
         = std::chrono::milliseconds{ 200 };
     std::chrono::nanoseconds _sleep_duration
         = std::chrono::microseconds{ 100 };
+
+    std::vector<std::shared_ptr<Sink>> _active_sinks;
+    std::unordered_map<TagId, std::vector<SinkId>> _exclusive_tags;
+    // Only used while processing an event, but kept to reuse its memory
+    std::vector<SinkId> _allowed_sink_ids;
+
+    std::string _log_message_formatting_buffer;
+    std::string _named_field_formatting_buffer;
+
     std::thread _backend_thread;
 };
 

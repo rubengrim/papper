@@ -1,4 +1,5 @@
 #include "papper/papper.h"
+#include <memory>
 
 namespace papper
 {
@@ -18,10 +19,10 @@ void register_sink(std::shared_ptr<Sink> sink)
         return;
     }
 
-    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
-        = detail::pack_sinks_into_id_mask(sink);
+    std::vector<std::shared_ptr<Sink>> sink_vector = { sink };
+
     detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
+    event.sink = detail::SinkEventData{ .sinks = &sink_vector };
     detail::push_control_event(detail::ControlEventType::RegisterSink, event);
 }
 
@@ -36,12 +37,33 @@ void unregister_sink(std::shared_ptr<Sink> sink)
         return;
     }
 
-    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
-        = detail::pack_sinks_into_id_mask(sink);
+    std::vector<std::shared_ptr<Sink>> sink_vector = { sink };
+
     detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
+    event.sink = detail::SinkEventData{ .sinks = &sink_vector };
     detail::push_control_event(detail::ControlEventType::UnregisterSink,
                                event);
+}
+
+void remove_sink(std::shared_ptr<Sink> sink)
+{
+    if (sink == nullptr)
+    {
+        detail::diagnostics::report(diagnostics::DiagnosticLevel::Warning,
+                                    "Called remove_sink() with a sink that "
+                                    "is nullptr. Ignoring the call.");
+        return;
+    }
+
+    std::vector<std::shared_ptr<Sink>> sink_vector = { sink };
+
+    // Unregister the sink from the backend before removing it from the store
+    detail::ControlEvent event;
+    event.sink = detail::SinkEventData{ .sinks = &sink_vector };
+    detail::push_control_event(detail::ControlEventType::UnregisterSink,
+                               event);
+
+    detail::SinkStore::get_or_create_instance().remove_sink(*sink);
 }
 
 void set_min_level(const LogLevel level)
@@ -81,7 +103,7 @@ void clear_exclusivity(const Tag& tag)
 {
     detail::ControlEvent event;
     event.tag_exclusivity.tag_id = tag.id();
-    event.tag_exclusivity.sink_id_mask = nullptr;
+    event.tag_exclusivity.sink_ids = nullptr;
     detail::push_control_event(detail::ControlEventType::ClearTagExclusivity,
                                event);
 }

@@ -52,7 +52,8 @@ since it is never to be included by users.
   through the queue for the backend to run
 - Sinks (`sink.h`, `detail/sink_store.h`): `SinkStore` owns all sinks and the
   defaults for new ones. Creating a sink does not activate it. That takes
-  `set_sinks()` or `register_sink()`. Available sinks are ConsoleSink and FileSink
+  `set_sinks()` or `register_sink()`. `remove_sink()` deactivates a sink and
+  removes it from the store. Available sinks are ConsoleSink and FileSink
 - Formatters (`detail/formatter.h`): Every sink has a formatter which formats 
   log events to text. There are currently two available formatters: PatternFormatter 
   which writes log events according to a pattern string (parsed at compile time), and

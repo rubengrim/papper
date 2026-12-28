@@ -390,6 +390,54 @@ TEST_SUITE("Threads")
         CHECK(sink->size() == 8 * 50);
     }
 
+    TEST_CASE("sinks are created and removed while other threads log")
+    {
+        auto main_sink = make_only_sink();
+
+        constexpr int n_loggers = 4;
+        constexpr int n_messages = 5000;
+        std::vector<std::thread> loggers;
+        for (int t = 0; t < n_loggers; t++)
+        {
+            loggers.emplace_back([t] {
+                for (int i = 0; i < n_messages; i++)
+                {
+                    PAPPER_INFO_B("{} {}", t, i);
+                }
+                sync_backend();
+            });
+        }
+
+        // Global configuration iterates over the sinks in the store
+        std::thread configurer([] {
+            for (int i = 0; i < 50; i++)
+            {
+                papper::set_min_level(LogLevel::Trace);
+            }
+        });
+
+        run_threads(4, [](int) {
+            const std::string name = unique_name("short_lived");
+            for (int i = 0; i < 50; i++)
+            {
+                auto sink = papper::get_or_create_sink<TestSink>(name);
+                papper::register_sink(sink);
+                papper::remove_sink(std::move(sink));
+            }
+        });
+
+        configurer.join();
+        for (auto& t : loggers)
+        {
+            t.join();
+        }
+
+        // Sinks coming and going must not affect the one that stays
+        const auto counts = check_per_thread_order(main_sink->messages());
+        CHECK(counts.size() == n_loggers);
+        CHECK(main_sink->size() == n_loggers * n_messages);
+    }
+
     TEST_CASE("sink configuration changes while other threads log")
     {
         auto main_sink = make_only_sink();

@@ -2,10 +2,6 @@
 
 #include <atomic>
 
-#ifndef PAPPER_MAX_NUM_SINKS
-#define PAPPER_MAX_NUM_SINKS 64
-#endif
-
 #ifndef PAPPER_MAX_TAGS_PER_EVENT
 #define PAPPER_MAX_TAGS_PER_EVENT 16
 #endif

@@ -300,6 +300,63 @@ TEST_SUITE("Tag exclusivity")
         papper::clear_exclusivity(exclusive);
     }
 
+    TEST_CASE("removing a sink that a tag is exclusive to")
+    {
+        static constexpr papper::Tag exclusive{ "removed_exclusive" };
+
+        auto a = make_sink();
+        auto b = make_sink();
+        auto c = make_sink();
+        papper::set_sinks(a, b, c);
+
+        SUBCASE("keeps the tag exclusive to the remaining sinks")
+        {
+            papper::make_exclusive(exclusive, a, b);
+            papper::remove_sink(a);
+            PAPPER_INFO(exclusive, "exclusive");
+            sync_backend();
+
+            CHECK(a->messages().empty());
+            CHECK(b->messages() == Strings{ "exclusive" });
+            CHECK(c->messages().empty());
+        }
+
+        SUBCASE("does not send the tag to other sinks if it was the last one")
+        {
+            papper::make_exclusive(exclusive, a);
+            papper::remove_sink(a);
+            PAPPER_INFO(exclusive, "exclusive");
+            PAPPER_INFO("untagged");
+            sync_backend();
+
+            CHECK(a->messages().empty());
+            CHECK(b->messages() == Strings{ "untagged" });
+            CHECK(c->messages() == Strings{ "untagged" });
+        }
+
+        SUBCASE("keeps the tag exclusive to a new sink with the same name")
+        {
+            const std::string name = unique_name("recreated");
+            auto old_sink = papper::get_or_create_sink<TestSink>(name);
+            papper::make_exclusive(exclusive, old_sink);
+            papper::remove_sink(old_sink);
+
+            auto new_sink = papper::get_or_create_sink<TestSink>(name);
+            REQUIRE(new_sink != old_sink);
+            papper::register_sink(new_sink);
+            PAPPER_INFO(exclusive, "exclusive");
+            sync_backend();
+
+            CHECK(old_sink->messages().empty());
+            CHECK(new_sink->messages() == Strings{ "exclusive" });
+            CHECK(a->messages().empty());
+            CHECK(b->messages().empty());
+            CHECK(c->messages().empty());
+        }
+
+        papper::clear_exclusivity(exclusive);
+    }
+
     TEST_CASE("make_exclusive ignores the call if a sink is nullptr")
     {
         static constexpr papper::Tag exclusive{ "null_exclusive" };
@@ -338,39 +395,29 @@ TEST_SUITE("Tag exclusivity")
         papper::clear_exclusivity(exclusive);
     }
 
-    TEST_CASE("exclusivity works for the sink with the highest id")
+    TEST_CASE("exclusivity works with a large number of sinks")
     {
-        static constexpr papper::Tag exclusive{ "highest_id_exclusive" };
+        static constexpr papper::Tag exclusive{ "many_sinks_exclusive" };
 
-        // Must be the last test in this executable since it uses up the sink
-        // store. Fill the store so the last sink lands on the last bit of the
-        // mask. Capture the diagnostics so the expected "too many sinks" error
-        // is not printed
-        DiagnosticCapture diagnostics;
         std::vector<std::shared_ptr<TestSink>> sinks;
-        while (true)
+        papper::set_sinks();
+        for (int i = 0; i < 100; i++)
         {
-            auto sink = papper::get_or_create_sink<TestSink>(
-                unique_name("highest_id_sink"));
-            if (sink == nullptr)
-            {
-                break;
-            }
-            sinks.push_back(sink);
+            sinks.push_back(make_sink());
+            papper::register_sink(sinks.back());
         }
-        REQUIRE(!sinks.empty());
 
-        auto first = sinks.front();
-        auto last = sinks.back();
-        REQUIRE(last->get_id() == PAPPER_MAX_NUM_SINKS - 1);
-
-        papper::set_sinks(first, last);
-        papper::make_exclusive(exclusive, last);
+        papper::make_exclusive(exclusive, sinks.back());
         PAPPER_INFO(exclusive, "exclusive");
+        PAPPER_INFO("untagged");
         sync_backend();
 
-        CHECK(first->messages().empty());
-        CHECK(last->messages() == Strings{ "exclusive" });
+        for (size_t i = 0; i < sinks.size() - 1; i++)
+        {
+            CAPTURE(i);
+            CHECK(sinks[i]->messages() == Strings{ "untagged" });
+        }
+        CHECK(sinks.back()->messages() == Strings{ "exclusive", "untagged" });
 
         papper::clear_exclusivity(exclusive);
     }

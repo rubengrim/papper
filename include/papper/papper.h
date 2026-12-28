@@ -2,9 +2,10 @@
 
 // IWYU pragma: always_keep
 
-#include <bitset>
 #include <chrono>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "papper/console_sink.h"
 #include "papper/detail/control_event.h"
@@ -21,7 +22,7 @@ namespace papper
 
 template <typename SinkT, typename... ConstructionArgs>
     requires std::derived_from<SinkT, Sink>
-std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
+std::shared_ptr<SinkT> get_or_create_sink(const std::string& name,
                                           ConstructionArgs... args)
 {
     return detail::SinkStore::get_or_create_instance()
@@ -47,21 +48,32 @@ inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
     {
         detail::diagnostics::report(
             diagnostics::DiagnosticLevel::Warning,
-            "Called set_sinks() with at least one sink being nullptr. "
+            "Called set_sinks() with at least one of the sinks being nullptr. "
             "Ignoring the call.");
         return;
     }
 
-    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
-        = detail::pack_sinks_into_id_mask(sinks...);
+    std::vector<std::shared_ptr<Sink>> sinks_vector;
+    (sinks_vector.push_back(sinks), ...);
+
     detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
+    event.sink = detail::SinkEventData{ .sinks = &sinks_vector };
     detail::push_control_event(detail::ControlEventType::SetSinks, event);
 }
 
 void register_sink(std::shared_ptr<Sink> sink);
 
 void unregister_sink(std::shared_ptr<Sink> sink);
+
+// Deactivates and flushes the sink, and makes papper forget about it so its
+// name can be used for a new sink. The sink is destroyed once there are no
+// other pointers to it. If this call holds the last one, that happens on the
+// calling thread
+//
+// Tags that are exclusive to the sink stay exclusive to its name, so they also
+// apply to a new sink with the same name. Until there is one, events with a
+// tag that is only exclusive to the removed sink are not written anywhere
+void remove_sink(std::shared_ptr<Sink> sink);
 
 void set_min_level(const LogLevel level);
 
@@ -131,12 +143,12 @@ inline auto make_exclusive(const Tag& tag, std::shared_ptr<SinkTs>... sinks)
         return;
     }
 
-    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
-        = detail::pack_sinks_into_id_mask(sinks...);
+    std::vector<uint32_t> sink_ids;
+    (sink_ids.push_back(sinks->get_id()), ...);
 
     detail::ControlEvent event;
     event.tag_exclusivity.tag_id = tag.id();
-    event.tag_exclusivity.sink_id_mask = &mask;
+    event.tag_exclusivity.sink_ids = &sink_ids;
     detail::push_control_event(detail::ControlEventType::SetTagExclusivity,
                                event);
 }

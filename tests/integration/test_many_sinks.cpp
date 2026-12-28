@@ -1,6 +1,6 @@
-// Integration tests that use up the whole sink store. Kept in a separate
-// process since the sink store is a process-wide singleton that can't be
-// reset
+// Integration tests with a large number of sinks. Kept in a separate process
+// since the sink store is a process-wide singleton that can't be reset, and
+// these tests rely on which id each sink gets
 
 #include <doctest/doctest.h>
 
@@ -13,6 +13,8 @@ using namespace papper_test;
 
 namespace
 {
+
+constexpr size_t n_sinks = 200;
 
 // All sinks are created by the first test case. sinks[i] has id i, and
 // sinks[0] is the default console sink
@@ -35,52 +37,38 @@ void clear_all()
 
 } // namespace
 
-TEST_SUITE("SinkLimit")
+TEST_SUITE("ManySinks")
 {
 
-    TEST_CASE("up to PAPPER_MAX_NUM_SINKS sinks can be created")
+    TEST_CASE("sinks get consecutive ids and can be looked up by name")
     {
         // Starts the backend, which creates the default sink with id 0
         sync_backend();
-        // Runs once per subcase; the second time the sinks already exist and
-        // are looked up again by name
-        sinks.clear();
         sinks.push_back(papper::get_default_sink());
         REQUIRE(sinks[0]->get_id() == 0);
 
-        for (int i = 1; i < PAPPER_MAX_NUM_SINKS; i++)
+        for (size_t i = 1; i < n_sinks; i++)
         {
             auto sink = papper::get_or_create_sink<TestSink>(
-                "limit_sink_" + std::to_string(i));
+                "many_sinks_" + std::to_string(i));
             REQUIRE(sink != nullptr);
-            CHECK(sink->get_id() == static_cast<uint32_t>(i));
+            CHECK(sink->get_id() == i);
             sinks.push_back(sink);
         }
 
-        SUBCASE("creating one more sink fails")
+        for (size_t i = 1; i < n_sinks; i++)
         {
-            DiagnosticCapture diagnostics;
-            auto extra = papper::get_or_create_sink<TestSink>("one_too_many");
-            CHECK(extra == nullptr);
-            CHECK(diagnostics.count(
-                      papper::diagnostics::DiagnosticLevel::Warning)
-                  == 1);
-            CHECK(diagnostics.contains("maximum number of sinks"));
-        }
-
-        SUBCASE("existing sinks can still be looked up by name")
-        {
-            auto existing
-                = papper::get_or_create_sink<TestSink>("limit_sink_10");
-            CHECK(existing == sinks[10]);
+            CAPTURE(i);
+            CHECK(papper::get_or_create_sink<TestSink>("many_sinks_"
+                                                       + std::to_string(i))
+                  == sinks[i]);
         }
     }
 
     TEST_CASE("every sink id can be activated on its own")
     {
-        REQUIRE(sinks.size() == PAPPER_MAX_NUM_SINKS);
+        REQUIRE(sinks.size() == n_sinks);
 
-        // In particular ids >= 32 must map to their own bit in the 64 bit mask
         for (size_t id = 1; id < sinks.size(); id++)
         {
             CAPTURE(id);
@@ -99,12 +87,12 @@ TEST_SUITE("SinkLimit")
 
     TEST_CASE("high sink ids can be registered and unregistered")
     {
-        REQUIRE(sinks.size() == PAPPER_MAX_NUM_SINKS);
+        REQUIRE(sinks.size() == n_sinks);
         clear_all();
 
         papper::set_sinks(sinks[1]);
         papper::register_sink(sinks[40]);
-        papper::register_sink(sinks[63]);
+        papper::register_sink(sinks[199]);
         PAPPER_INFO("a");
         papper::unregister_sink(sinks[40]);
         PAPPER_INFO("b");
@@ -113,16 +101,15 @@ TEST_SUITE("SinkLimit")
         CHECK(test_sink(1)->messages()
               == std::vector<std::string>{ "a", "b" });
         CHECK(test_sink(40)->messages() == std::vector<std::string>{ "a" });
-        CHECK(test_sink(63)->messages()
+        CHECK(test_sink(199)->messages()
               == std::vector<std::string>{ "a", "b" });
-        // The sinks whose ids share the low 5 bits must not be affected
-        CHECK(test_sink(8)->size() == 0);
-        CHECK(test_sink(31)->size() == 0);
+        CHECK(test_sink(39)->size() == 0);
+        CHECK(test_sink(198)->size() == 0);
     }
 
     TEST_CASE("all sinks active at once")
     {
-        REQUIRE(sinks.size() == PAPPER_MAX_NUM_SINKS);
+        REQUIRE(sinks.size() == n_sinks);
         clear_all();
 
         for (size_t id = 1; id < sinks.size(); id++)
@@ -141,4 +128,4 @@ TEST_SUITE("SinkLimit")
         }
     }
 
-} // TEST_SUITE("SinkLimit")
+} // TEST_SUITE("ManySinks")

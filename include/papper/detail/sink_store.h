@@ -1,14 +1,14 @@
 #pragma once
 
-#include <bitset>
 #include <concepts>
 #include <memory>
 #include <mutex>
-#include <string_view>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "papper/color.h"
 #include "papper/detail/filter_core.h"
-#include "papper/detail/globals.h"
 #include "papper/diagnostics.h"
 #include "papper/formatter.h"
 #include "papper/level.h"
@@ -16,17 +16,6 @@
 
 namespace papper::detail
 {
-
-template <typename... SinkTs>
-    requires(std::derived_from<SinkTs, Sink> && ...)
-inline std::bitset<PAPPER_MAX_NUM_SINKS>
-pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
-{
-    std::bitset<PAPPER_MAX_NUM_SINKS> mask = 0;
-    const std::bitset<PAPPER_MAX_NUM_SINKS> one{ 1 };
-    ((mask |= (one << sinks->get_id())), ...);
-    return mask;
-}
 
 class SinkStore
 {
@@ -41,15 +30,15 @@ class SinkStore
     // Can be called by any thread
     template <typename SinkT, typename... ConstructionArgs>
         requires std::derived_from<SinkT, Sink>
-    std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
+    std::shared_ptr<SinkT> get_or_create_sink(const std::string& name,
                                               ConstructionArgs... args)
     {
         std::lock_guard<std::mutex> guard{ _modify_lock };
 
-        const uint32_t n_sinks = _n_sinks.load();
-        std::shared_ptr<Sink> sink = try_get_sink_by_name(name, n_sinks);
-        if (sink.get() != nullptr)
+        if (_sinks.contains(name))
         {
+            std::shared_ptr<Sink> sink = _sinks[name];
+
             auto& ref = *sink.get(); // Moved outside if to silence warning
             if (typeid(ref) != typeid(SinkT))
             {
@@ -69,22 +58,13 @@ class SinkStore
             return std::static_pointer_cast<SinkT>(sink);
         }
 
-        if (n_sinks + 1 > PAPPER_MAX_NUM_SINKS)
-        {
-            diagnostics::report(
-                papper::diagnostics::DiagnosticLevel::Warning,
-                "Failed to create sink '%.*s' because the maximum "
-                "number of sinks (= %d) has been reached.",
-                (int)name.size(),
-                name.data(),
-                PAPPER_MAX_NUM_SINKS);
-            return nullptr;
-        }
-
         // Construct the sink
         std::shared_ptr<SinkT> new_sink = std::make_shared<SinkT>(args...);
-        const uint32_t new_sink_id = n_sinks;
-        new_sink->init_common_sink_members(new_sink_id,
+        const auto known_id = _sink_ids.find(name);
+        const SinkId id = known_id != _sink_ids.end()
+                              ? known_id->second
+                              : (SinkId)_sink_ids.size();
+        new_sink->init_common_sink_members(id,
                                            _min_level_default,
                                            _filter_fn_default,
                                            _formatter_default,
@@ -103,23 +83,22 @@ class SinkStore
             return nullptr;
         }
 
-        _sinks[n_sinks] = new_sink;
-        _sink_names[n_sinks] = std::string{ name };
-
-        _n_sinks.store(n_sinks + 1);
-
+        _sinks[name] = new_sink;
+        _sink_ids.try_emplace(name, id);
         return new_sink;
     }
 
-    std::shared_ptr<Sink> get_sink_by_id(const uint32_t id) const
+    // Does nothing if the sink is not in the store
+    //
+    // The caller must hold a pointer to the sink, so that it isn't destroyed
+    // while _modify_lock is held
+    void remove_sink(const Sink& sink)
     {
-        const uint32_t n_sinks = _n_sinks.load();
-        if (id >= n_sinks)
-        {
-            return nullptr;
-        }
+        std::lock_guard<std::mutex> guard{ _modify_lock };
 
-        return _sinks[id];
+        std::erase_if(_sinks, [&sink](const auto& e) {
+            return e.second.get() == &sink;
+        });
     }
 
     // Sets the min severity level for all sinks and also the default for sinks
@@ -193,7 +172,8 @@ class SinkStore
     // if a sink is created before the backend has started, this function can't
     // hold _modify_lock while sending the sink configuration control
     // events. Therefore it only holds _modify_lock while updating the
-    // default values and releases it before configuring existing sinks
+    // default values and making a copy of the sink pointers, and releases it
+    // before configuring the sinks
     //
     // _config_lock is only used so that concurrent calls to
     // for instance papper::set_pattern() or any other global setter don't
@@ -205,50 +185,42 @@ class SinkStore
     {
         std::lock_guard<std::mutex> config_guard{ _config_lock };
 
-        uint32_t n_sinks;
+        // Update defaults and copy sink pointers to a local vector while
+        // holding _modify_lock
+        std::vector<std::shared_ptr<Sink>> sinks_copy;
         {
             std::lock_guard<std::mutex> modify_guard{ _modify_lock };
             update_default();
-            n_sinks = _n_sinks.load();
-        }
-
-        for (uint32_t i = 0; i < n_sinks; i++)
-        {
-            apply_to_sink(*_sinks[i]);
-        }
-    }
-
-    std::shared_ptr<Sink> try_get_sink_by_name(std::string_view name,
-                                               const uint32_t n_sinks) const
-    {
-        for (uint32_t i = 0; i < n_sinks; i++)
-        {
-            if (_sink_names[i] == name)
+            for (auto& sink : _sinks)
             {
-                return _sinks[i];
+                sinks_copy.push_back(sink.second);
             }
         }
 
-        return nullptr;
+        // Apply the new config to the local copy of sink pointers
+        // _modify_lock is released by now
+        for (std::shared_ptr<Sink>& sink : sinks_copy)
+        {
+            apply_to_sink(*sink);
+        }
     }
 
-    // NOTE: Private constructor
-    //
-    // Defined in sink_store.cpp, so that the default formatter is not compiled
-    // into every file that uses the sink store
     SinkStore();
 
   private:
-    std::atomic<uint32_t> _n_sinks = 0;
+    std::unordered_map<std::string, std::shared_ptr<Sink>> _sinks;
+    // The id of every sink name that has ever been used. Names are never
+    // removed from here, so that tag exclusivity rules (which refer to ids)
+    // still apply if a sink is removed and then created again
+    std::unordered_map<std::string, SinkId> _sink_ids;
 
-    // Must aquire before adding new sink or changing defaults
+    // Must aquire while modifying _sinks and _sink_ids, and while
+    // changing defaults
     std::mutex _modify_lock;
     // See update_default_and_apply_to_all_sinks()
     std::mutex _config_lock;
 
-    std::string _sink_names[PAPPER_MAX_NUM_SINKS];
-    std::shared_ptr<Sink> _sinks[PAPPER_MAX_NUM_SINKS];
-
+    // Defaults, these are applied to every new sink that is created
     LogLevel _min_level_default;
     FilterFn _filter_fn_default;
     std::shared_ptr<const Formatter> _formatter_default;

@@ -1,4 +1,5 @@
 #include "papper/util.h"
+#include "papper/detail/control_event.h"
 
 namespace papper
 {
