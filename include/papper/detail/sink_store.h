@@ -7,10 +7,10 @@
 #include <string_view>
 
 #include "papper/color.h"
-#include "papper/detail/diagnostics.h"
 #include "papper/detail/filter_core.h"
-#include "papper/detail/formatter.h"
 #include "papper/detail/globals.h"
+#include "papper/diagnostics.h"
+#include "papper/formatter.h"
 #include "papper/level.h"
 #include "papper/sink.h"
 
@@ -31,11 +31,7 @@ pack_sinks_into_id_mask(std::shared_ptr<SinkTs>... sinks)
 class SinkStore
 {
   public:
-    static SinkStore& get_or_create_instance()
-    {
-        static SinkStore* instance = new SinkStore{};
-        return *instance;
-    }
+    static SinkStore& get_or_create_instance();
 
     SinkStore(const SinkStore&) = delete;
     SinkStore(SinkStore&&) = delete;
@@ -58,7 +54,7 @@ class SinkStore
             if (typeid(ref) != typeid(SinkT))
             {
                 diagnostics::report(
-                    DiagnosticLevel::Warning,
+                    papper::diagnostics::DiagnosticLevel::Warning,
                     "Tried to create a sink with name '%.*s' and typeid %s, "
                     "but a sink with the same name but typeid %s already "
                     "exists. A new sink will not be created (returning "
@@ -76,7 +72,7 @@ class SinkStore
         if (n_sinks + 1 > PAPPER_MAX_NUM_SINKS)
         {
             diagnostics::report(
-                DiagnosticLevel::Warning,
+                papper::diagnostics::DiagnosticLevel::Warning,
                 "Failed to create sink '%.*s' because the maximum "
                 "number of sinks (= %d) has been reached.",
                 (int)name.size(),
@@ -98,7 +94,7 @@ class SinkStore
         std::string reason = "";
         if (!((Sink*)(new_sink.get()))->is_valid(reason))
         {
-            diagnostics::report(DiagnosticLevel::Error,
+            diagnostics::report(papper::diagnostics::DiagnosticLevel::Error,
                                 "Failed to create sink '%.*s' because it "
                                 "reported an invalid state: %s",
                                 (int)name.size(),
@@ -137,7 +133,7 @@ class SinkStore
 
     // Sets the filter function for all sinks and also the default for sinks
     // created in the future
-    void set_filter_for_all_sinks(detail::FilterFn filter_fn)
+    void set_filter_for_all_sinks(FilterFn filter_fn)
     {
         update_default_and_apply_to_all_sinks(
             [&] { _filter_fn_default = filter_fn; },
@@ -237,17 +233,10 @@ class SinkStore
     }
 
     // NOTE: Private constructor
-    SinkStore()
-    {
-        // Set defaults
-        _min_level_default = LogLevel::Trace;
-        _filter_fn_default
-            = nullptr; // null means all events pass through the filter
-        _formatter_default = std::make_unique<
-            PatternFormatter<PAPPER_DEFAULT_FORMATTER_PATTERN>>();
-        _colors_default = ColorConfig{};
-        _colors_enabled_default = true;
-    };
+    //
+    // Defined in sink_store.cpp, so that the default formatter is not compiled
+    // into every file that uses the sink store
+    SinkStore();
 
   private:
     std::atomic<uint32_t> _n_sinks = 0;
@@ -261,7 +250,7 @@ class SinkStore
     std::shared_ptr<Sink> _sinks[PAPPER_MAX_NUM_SINKS];
 
     LogLevel _min_level_default;
-    detail::FilterFn _filter_fn_default;
+    FilterFn _filter_fn_default;
     std::shared_ptr<const Formatter> _formatter_default;
     ColorConfig _colors_default;
     bool _colors_enabled_default;

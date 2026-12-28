@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <unistd.h>
 
-#include "papper/detail/diagnostics.h"
+#include "papper/diagnostics.h"
 #include "papper/log_event.h"
 #include "papper/sink.h"
 
@@ -26,7 +26,7 @@ class FileSink final : public Sink
         else
         {
             detail::diagnostics::report(
-                DiagnosticLevel::Error,
+                diagnostics::DiagnosticLevel::Error,
                 "Failed to open file %s during FileSink construction: %s",
                 path.c_str(),
                 std::strerror(errno));
@@ -39,7 +39,7 @@ class FileSink final : public Sink
         if (file == nullptr)
         {
             detail::diagnostics::report(
-                DiagnosticLevel::Error,
+                diagnostics::DiagnosticLevel::Error,
                 "Constructing FileSink with nullptr FILE*");
         }
 
@@ -107,9 +107,10 @@ class FileSink final : public Sink
             int res = std::fclose(file);
             if (res != 0)
             {
-                detail::diagnostics::report(DiagnosticLevel::Error,
-                                            "Failed to close file: %s",
-                                            std::strerror(errno));
+                detail::diagnostics::report(
+                    diagnostics::DiagnosticLevel::Error,
+                    "Failed to close file: %s",
+                    std::strerror(errno));
             }
         }
     }

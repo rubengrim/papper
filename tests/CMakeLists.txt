@@ -2,13 +2,6 @@ cmake_minimum_required(VERSION 3.22)
 
 project(papper-tests LANGUAGES CXX)
 
-# Only add papper when configured standalone. When the top-level
-# CMakeLists.txt adds this folder for its compile database, papper::papper
-# already exists
-if(NOT TARGET papper::papper)
-  add_subdirectory(.. papper)
-endif()
-
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 include(FetchContent)
@@ -25,6 +18,15 @@ set(PAPPER_SANITIZE "" CACHE STRING "Sanitizer to build the tests with")
 if(PAPPER_SANITIZE)
   add_compile_options(-fsanitize=${PAPPER_SANITIZE} -fno-omit-frame-pointer -g)
   add_link_options(-fsanitize=${PAPPER_SANITIZE})
+endif()
+
+# Only add papper when configured standalone. When the top-level
+# CMakeLists.txt adds this folder for its compile database, papper::papper
+# already exists
+#
+# Must come after the sanitizer flags, so the compiled library gets them too
+if(NOT TARGET papper::papper)
+  add_subdirectory(.. papper)
 endif()
 
 # Shared doctest main + test helpers

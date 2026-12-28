@@ -2,8 +2,8 @@
 
 #include <string>
 
-#include "papper/detail/formatter.h"
 #include "papper/detail/time_format.h"
+#include "papper/formatter.h"
 #include "papper/time_point.h"
 
 namespace papper
@@ -22,7 +22,7 @@ struct StructuredFormatterConfig
     std::string fields = "fields";
 };
 
-class StructuredFormatter : public detail::Formatter
+class StructuredFormatter : public Formatter
 {
   public:
     // StructuredFormatter does not support color output

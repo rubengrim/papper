@@ -1,14 +1,13 @@
 # AGENTS.md
 
-papper is an asynchronous, header-only C++20 logging library focused on low
-latency at the call site. Logging threads only copy their arguments into a
+papper is an asynchronous C++20 logging library focused on low latency at the
+call site. Logging threads only copy their arguments into a
 queue, and a single backend thread does all formatting and I/O.
 
 ## Git: never commit
 
-**Do not commit or push any changes.** The maintainer reviews and commits
-everything personally. Leave your changes in the working tree and summarize
-what you changed. This applies even when a task is finished and all tests pass.
+Do not commit or push any changes. The maintainer reviews and commits
+everything personally.
 
 The working tree may contain the maintainer's own uncommitted work, so don't
 stash, reset, restore or discard changes you didn't make.
@@ -19,57 +18,64 @@ stash, reset, restore or discard changes you didn't make.
 tests/run_tests.sh                    # Configure, build and run all tests
 tests/run_tests.sh -R unit            # Extra args are forwarded to ctest
 tests/run_tests.sh --sanitize thread  # TSan (or: --sanitize address)
-benchmark/run_benchmarks.sh           # Compare against other log libraries
+benchmark/run_benchmarks.sh           # Build and run benchmarks
 ```
 
 `tests/`, `example/` and `benchmark/` are standalone CMake projects. The
-top-level `CMakeLists.txt` only defines the `papper::papper` interface target.
+top-level `CMakeLists.txt` defines the `papper::papper` library target.
 
 ## Layout
 
-The public API is in `include/papper/` (start with `papper.h`), and internals
-are in `include/papper/detail/`. `todo.txt` is the maintainer's own notes.
+The public API is in `include/papper/` (`papper.h` contains the core api), and internals
+are in `include/papper/detail/`. `src/` has the compiled `.cpp` files and private
+headers.
+
+Templates and `constexpr` code should lie in headers inside `ìnclude/papper/`, while
+other code can be declared in `include/papper/` and defined in the corresponding 
+.cpp file in `src/`. `backend.h` is the only header that doesn't lie in `ìnclude/papper/` 
+since it is never to be included by users.
 
 ## Architecture
 
-- **Frontend** (`detail/frontend.h`): each call site has `constexpr` static data
+- Frontend (`detail/frontend.h`): each call site has `constexpr` static data
   with a pointer to a decoding function that knows the argument types. Events
   carry a pointer to that data, a timestamp and the encoded arguments.
-- **Queue** (`detail/queue.h`): one lock-free SPSC ring buffer per thread. When
+- Queue (`detail/queue.h`): one lock-free SPSC ring buffer per thread. When
   it is full, the normal macros drop the event, while the `_B` variants block.
-- **Codec** (`codec.h`): copies arguments into and out of the queue. User types
+- Codec (`codec.h`): copies arguments into and out of the queue. User types
   need `enable_simple_codec<T>` (memcpy) or a `Codec` specialization.
-- **Backend** (`detail/backend.h`): a singleton that processes the queues
+- Backend (`src/backend.h`): a singleton that processes the queues
   round-robin, so order is only guaranteed within a thread. Drains at exit.
-- **Control events** (`detail/control_event.h`): runtime configuration goes
+- Control events (`detail/control_event.h`): runtime configuration goes
   through the same queues as log events, and blocks the caller until the backend
   has processed it. `run_on_backend()` is a helper to send a callback function pointer 
   through the queue for the backend to run
-- **Sinks** (`sink.h`, `detail/sink_store.h`): `SinkStore` owns all sinks and the
+- Sinks (`sink.h`, `detail/sink_store.h`): `SinkStore` owns all sinks and the
   defaults for new ones. Creating a sink does not activate it. That takes
   `set_sinks()` or `register_sink()`. Available sinks are ConsoleSink and FileSink
-- **Formatters** (`detail/formatter.h`): Every sink has a formatter which formats 
+- Formatters (`detail/formatter.h`): Every sink has a formatter which formats 
   log events to text. There are currently two available formatters: PatternFormatter 
   which writes log events according to a pattern string (parsed at compile time), and
-  JsonFormatter which formats to json.
-- **Named fields** (`detail/field.h`): used for structured logging. They must
+  JsonFormatter which formats to json. Users can create their own by deriving from 
+  papper::Formatter.
+- Named fields (`detail/field.h`): used for structured logging. They must
   be passed after all format arguments in the log macro.
 
-## Invariants to preserve
+## Things to keep in mind
 
-- **Keep the log call path cheap.**
-- **Only the backend thread touches sink and backend state.** Change it from
-  other threads through a control event or `run_on_backend()`, as the setters
-  in `Sink` do.
-- **Never push a control event from the backend thread.** It would wait for
+- Keep the log call path cheap.
+- Only the backend thread touches sink and backend state. Other threads configure state
+  via control events. (`run_on_backend()` can be used here)
+- Never push a control event from the backend thread. It would wait for
   itself forever. This includes calling any configuration function from a
   sink's `write()`/`flush()`, a filter, or a `run_on_backend()` callback.
-- **Handle `NotProcessed`.** If the backend has shut down, the caller still
-  owns any memory passed in a control event. See `Sink::set_pattern()`.
-- **`LogEventData` is only valid during `write()`.** Sinks that need the data
-  later must copy it.
-- **Report internal problems with `detail::diagnostics::report()`** instead of
-  throwing or printing. It takes a printf-style format string.
+- Be careful with memory sent through control events. A check for ControlEventResult
+  can be used to see if the backend thread has taken ownership of any memory of if the
+  caller must free it.
+- `LogEventData` is only valid during `write()`. Sinks that need the data
+  later must deep copy its data.
+- papper should be exception free, report errors with `detail::diagnostics::report()`.
+  Also catch any exceptions from std or other dependencies and report them in the same way. 
 
 Supported platforms are Linux, macOS and other Unixes on x86-64 and ARM64 (see `detail/platform.h`)
 

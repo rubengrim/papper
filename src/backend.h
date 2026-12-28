@@ -18,7 +18,6 @@
 #include "papper/codec.h"
 #include "papper/console_sink.h"
 #include "papper/detail/control_event.h"
-#include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
 #include "papper/detail/frontend.h"
 #include "papper/detail/globals.h"
@@ -26,6 +25,7 @@
 #include "papper/detail/sink_store.h"
 #include "papper/detail/static_ref.h"
 #include "papper/detail/time.h"
+#include "papper/diagnostics.h"
 #include "papper/field.h"
 #include "papper/log_event.h"
 #include "papper/sink.h"
@@ -141,7 +141,7 @@ class Backend
                    pthread_self(), sizeof(cpu_set_t), &cpuset)
                == 0;
 #else
-        diagnostics::report(DiagnosticLevel::Warning,
+        diagnostics::report(papper::diagnostics::DiagnosticLevel::Warning,
                             "Failed to set CPU affinity for backend thread "
                             "because the CPU does not support it");
         (void)cpu_id;
@@ -211,7 +211,7 @@ class Backend
     {
         if (event.cb == nullptr)
         {
-            diagnostics::report(DiagnosticLevel::Error,
+            diagnostics::report(papper::diagnostics::DiagnosticLevel::Error,
                                 "Control event callback function was nullptr");
             return;
         }
@@ -222,7 +222,7 @@ class Backend
         }
         catch (const std::exception& e)
         {
-            diagnostics::report(DiagnosticLevel::Error,
+            diagnostics::report(papper::diagnostics::DiagnosticLevel::Error,
                                 "An exception was caught during a control "
                                 "event callback function run: %s",
                                 e.what());
@@ -230,7 +230,7 @@ class Backend
         catch (...)
         {
             diagnostics::report(
-                DiagnosticLevel::Error,
+                papper::diagnostics::DiagnosticLevel::Error,
                 "An unknown exception was caught during a control "
                 "event callback function run");
         }
@@ -597,7 +597,7 @@ class Backend
         if (!_clock.init())
         {
             diagnostics::report(
-                DiagnosticLevel::Error,
+                papper::diagnostics::DiagnosticLevel::Error,
                 "CPU does not have an invariant time stamp counter, so papper "
                 "can not run. The backend worker thread will not be started.");
             return;
@@ -665,15 +665,5 @@ class Backend
         = std::chrono::microseconds{ 100 };
     std::thread _backend_thread;
 };
-
-inline void register_thread(ThreadContext* context)
-{
-    Backend::get_or_create_instance().register_thread(context);
-}
-
-inline bool backend_is_shutdown_or_shutting_down()
-{
-    return Backend::get_or_create_instance().is_shutdown_or_shutting_down();
-}
 
 }

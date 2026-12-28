@@ -5,16 +5,15 @@
 #include "papper/color.h"
 #include "papper/log_event.h"
 
-namespace papper::detail
+namespace papper
 {
 
-// Formats a log event and appends it to a string, including the newline at the
-// end
+// Formats a log event and appends it to a string (also responsible for
+// including a newline at the end)
 //
-// Formatters are only called from the backend thread, so mutable members don't
-// need any synchronization. papper::set_formatter() shares one formatter
-// between all sinks, so use Sink::set_formatter() to give each sink its own if
-// the formatter has state that affects the output
+// A formatter can hold state via members marked mutable, but note that sinks
+// might share the same Formatter instance so the state isn't guaranteed to be
+// unique per sink
 class Formatter
 {
   public:

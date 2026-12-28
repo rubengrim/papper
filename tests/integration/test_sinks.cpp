@@ -144,7 +144,9 @@ TEST_SUITE("Sinks")
             DiagnosticCapture diagnostics;
             auto other = papper::get_or_create_sink<InvalidSink>(name);
             CHECK(other == nullptr);
-            CHECK(diagnostics.count(papper::DiagnosticLevel::Warning) == 1);
+            CHECK(diagnostics.count(
+                      papper::diagnostics::DiagnosticLevel::Warning)
+                  == 1);
             CHECK(diagnostics.contains(name));
         }
     }
@@ -174,7 +176,8 @@ TEST_SUITE("Sinks")
         auto before = make_sink();
         auto invalid = papper::get_or_create_sink<InvalidSink>(unique_name());
         CHECK(invalid == nullptr);
-        CHECK(diagnostics.count(papper::DiagnosticLevel::Error) == 1);
+        CHECK(diagnostics.count(papper::diagnostics::DiagnosticLevel::Error)
+              == 1);
         CHECK(diagnostics.contains("invalid on purpose"));
 
         // The rejected sink does not use up an id
@@ -279,7 +282,8 @@ TEST_SUITE("Sinks")
         papper::set_sinks(sink, null_sink);
         papper::register_sink(nullptr);
         papper::unregister_sink(nullptr);
-        CHECK(diagnostics.count(papper::DiagnosticLevel::Warning) == 3);
+        CHECK(diagnostics.count(papper::diagnostics::DiagnosticLevel::Warning)
+              == 3);
 
         // The active sinks are unchanged
         PAPPER_INFO("unchanged");
@@ -354,10 +358,11 @@ TEST_SUITE("Sinks")
             sync_backend();
 
             CHECK(wait_until([&] { return read_lines(path).size() == 2; }));
-            CHECK(read_lines(path)
-                  == std::vector<std::string>{
-                      R"({"level":"INFO","message":"first","fields":{"id":1}})",
-                      R"({"level":"ERROR","message":"second \"2\""})" });
+            CHECK(
+                read_lines(path)
+                == std::vector<std::string>{
+                    R"({"level":"INFO","message":"first","fields":{"id":1}})",
+                    R"({"level":"ERROR","message":"second \"2\""})" });
         }
 
         SUBCASE("truncates existing files by default")
@@ -492,7 +497,9 @@ TEST_SUITE("Sinks")
             auto sink = papper::get_or_create_sink<papper::FileSink>(
                 unique_name(), dir.file("no_such_dir/file.log"));
             CHECK(sink == nullptr);
-            CHECK(diagnostics.count(papper::DiagnosticLevel::Error) >= 1);
+            CHECK(
+                diagnostics.count(papper::diagnostics::DiagnosticLevel::Error)
+                >= 1);
             CHECK(diagnostics.contains("No output file"));
         }
 
@@ -502,7 +509,9 @@ TEST_SUITE("Sinks")
             auto sink = papper::get_or_create_sink<papper::FileSink>(
                 unique_name(), static_cast<FILE*>(nullptr));
             CHECK(sink == nullptr);
-            CHECK(diagnostics.count(papper::DiagnosticLevel::Error) >= 1);
+            CHECK(
+                diagnostics.count(papper::diagnostics::DiagnosticLevel::Error)
+                >= 1);
         }
     }
 

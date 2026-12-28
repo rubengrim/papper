@@ -16,7 +16,7 @@
 
 using namespace papper_test;
 using papper::BackendCallbackResult;
-using papper::DiagnosticLevel;
+using papper::diagnostics::DiagnosticLevel;
 
 using Strings = std::vector<std::string>;
 
@@ -370,16 +370,16 @@ TEST_SUITE("Backend")
         static std::atomic<int> calls = 0;
         calls = 0;
 
-        papper::set_diagnostic_handler(
+        papper::diagnostics::set_diagnostic_handler(
             [](DiagnosticLevel, const char*) noexcept { calls++; });
         papper::register_sink(nullptr);
         CHECK(calls == 1);
 
-        papper::set_diagnostic_handler(nullptr);
+        papper::diagnostics::set_diagnostic_handler(nullptr);
         papper::register_sink(nullptr);
         CHECK(calls == 1);
 
-        papper::set_diagnostic_handler(
+        papper::diagnostics::set_diagnostic_handler(
             &papper::detail::diagnostics::default_diagnostic_handler);
     }
 

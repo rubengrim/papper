@@ -11,11 +11,9 @@
 
 #include "papper/codec.h"
 #include "papper/detail/control_event.h"
-#include "papper/detail/diagnostics.h"
 #include "papper/detail/event.h"
 #include "papper/detail/frontend.h"
-// Defines the backend functions frontend.h declares
-#include "papper/detail/backend.h"
+#include "papper/diagnostics.h"
 
 using namespace papper;
 using namespace papper::detail;
@@ -70,9 +68,10 @@ std::string decode_named_fields(const Args&... args)
 
 std::vector<std::string> warnings;
 
-void capture_handler(DiagnosticLevel level, const char* msg) noexcept
+void capture_handler(papper::diagnostics::DiagnosticLevel level,
+                     const char* msg) noexcept
 {
-    if (level == DiagnosticLevel::Warning)
+    if (level == papper::diagnostics::DiagnosticLevel::Warning)
     {
         warnings.push_back(msg);
     }
@@ -224,9 +223,9 @@ TEST_SUITE("Frontend")
 
     TEST_CASE("queue capacity is clamped to fit at least one control event")
     {
-        const DiagnosticHandler previous
-            = diagnostics::diagnostic_handler.load();
-        diagnostics::diagnostic_handler.store(capture_handler);
+        const papper::diagnostics::DiagnosticHandler previous
+            = papper::detail::diagnostics::diagnostic_handler.load();
+        papper::detail::diagnostics::diagnostic_handler.store(capture_handler);
         warnings.clear();
 
         CHECK(clamp_queue_capacity(1 << 20) == (1 << 20));
@@ -239,7 +238,7 @@ TEST_SUITE("Frontend")
               == control_event_encoded_size);
         CHECK(warnings.size() == 2);
 
-        diagnostics::diagnostic_handler.store(previous);
+        papper::detail::diagnostics::diagnostic_handler.store(previous);
     }
 
     TEST_CASE("control event encoded size")

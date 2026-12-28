@@ -35,9 +35,9 @@ int main()
         papper::field("namn", 0.1f),
         papper::field("timestamp", std::numeric_limits<double>::infinity()));
 
-    papper::set_formatter<PAPPER_DEFAULT_FORMATTER_PATTERN>();
+    // papper::set_formatter<PAPPER_DEFAULT_FORMATTER_PATTERN>();
 
-    PAPPER_DEBUG(tag1 | tag2,
+    PAPPER_DEBUG(tag2,
                  "size: {}",
                  sizeof(papper::TagSetView),
                  papper::field("namn", 2.0f));

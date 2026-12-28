@@ -13,30 +13,49 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(fmt)
 
-add_library(papper INTERFACE)
-add_library(papper::papper ALIAS papper)
-
-target_compile_features(papper INTERFACE cxx_std_20)
-
-target_include_directories(papper
-  INTERFACE
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
-)
-
-target_link_libraries(papper
-  INTERFACE
-    Threads::Threads
-    fmt::fmt
-)
+set(PAPPER_MAX_NUM_SINKS 64 CACHE STRING "Maximum number of sinks")
+set(PAPPER_MAX_TAGS_PER_EVENT 16 CACHE STRING
+  "Maximum number of tags in a log call or tag filter")
+option(PAPPER_DISABLE_DIAGNOSTICS
+  "Don't report papper's internal warnings and errors" OFF)
 
 # Generates a compile_commands.json including the library, tests, example and
 # benchmarks 
 option(PAPPER_BUILD_COMPILE_COMMANDS
   "Export a compile database for the whole repo (nothing is built)" OFF)
-
 if(PROJECT_IS_TOP_LEVEL AND PAPPER_BUILD_COMPILE_COMMANDS)
   set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
+add_library(papper
+  src/papper.cpp
+  src/diagnostics.cpp
+  src/frontend.cpp
+  src/backend.cpp
+  src/sink_store.cpp
+  src/util.cpp
+)
+add_library(papper::papper ALIAS papper)
+
+target_compile_features(papper PUBLIC cxx_std_20)
+target_compile_options(papper PRIVATE -Wall -Wextra)
+
+target_compile_definitions(papper
+  PUBLIC
+    PAPPER_MAX_NUM_SINKS=${PAPPER_MAX_NUM_SINKS}
+    PAPPER_MAX_TAGS_PER_EVENT=${PAPPER_MAX_TAGS_PER_EVENT}
+    $<$<BOOL:${PAPPER_DISABLE_DIAGNOSTICS}>:PAPPER_DISABLE_DIAGNOSTICS>
+)
+
+target_include_directories(papper PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+target_link_libraries(papper
+  PUBLIC
+    Threads::Threads
+    fmt::fmt
+)
+
+if(PROJECT_IS_TOP_LEVEL AND PAPPER_BUILD_COMPILE_COMMANDS)
   add_subdirectory(tests EXCLUDE_FROM_ALL)
   add_subdirectory(example EXCLUDE_FROM_ALL)
   add_subdirectory(benchmark EXCLUDE_FROM_ALL)

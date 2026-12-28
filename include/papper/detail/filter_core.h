@@ -7,10 +7,15 @@
 #include "papper/log_event.h"
 #include "papper/tag.h"
 
-namespace papper::detail
+namespace papper
 {
 
 using FilterFn = std::function<bool(const LogEventData&)>;
+
+}
+
+namespace papper::detail
+{
 
 struct FilterExpressionBase
 {

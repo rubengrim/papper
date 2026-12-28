@@ -199,7 +199,9 @@ inline papper::BackendCallbackResult sync_backend()
 inline papper::BackendCallbackResult on_backend(std::function<void()> fn)
 {
     return papper::run_on_backend(
-        [](void* f, void*, void*) { (*static_cast<std::function<void()>*>(f))(); },
+        [](void* f, void*, void*) {
+            (*static_cast<std::function<void()>*>(f))();
+        },
         &fn,
         nullptr,
         nullptr);
@@ -229,7 +231,7 @@ class DiagnosticCapture
   public:
     struct Diagnostic
     {
-        papper::DiagnosticLevel level;
+        papper::diagnostics::DiagnosticLevel level;
         std::string message;
     };
 
@@ -239,12 +241,12 @@ class DiagnosticCapture
             std::lock_guard lock{ mutex() };
             storage().clear();
         }
-        papper::set_diagnostic_handler(&handler);
+        papper::diagnostics::set_diagnostic_handler(&handler);
     }
 
     ~DiagnosticCapture()
     {
-        papper::set_diagnostic_handler(
+        papper::diagnostics::set_diagnostic_handler(
             &papper::detail::diagnostics::default_diagnostic_handler);
     }
 
@@ -257,7 +259,7 @@ class DiagnosticCapture
         return storage();
     }
 
-    size_t count(papper::DiagnosticLevel level) const
+    size_t count(papper::diagnostics::DiagnosticLevel level) const
     {
         std::lock_guard lock{ mutex() };
         size_t n = 0;
@@ -301,7 +303,7 @@ class DiagnosticCapture
         return s;
     }
 
-    static void handler(papper::DiagnosticLevel level,
+    static void handler(papper::diagnostics::DiagnosticLevel level,
                         const char* msg) noexcept
     {
         std::lock_guard lock{ mutex() };

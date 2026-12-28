@@ -6,10 +6,11 @@
 #include <chrono>
 #include <memory>
 
-#include "papper/detail/backend.h"
+#include "papper/console_sink.h"
 #include "papper/detail/control_event.h"
-#include "papper/detail/diagnostics.h"
+#include "papper/detail/frontend.h"
 #include "papper/detail/sink_store.h"
+#include "papper/diagnostics.h"
 #include "papper/sink.h"
 #include "papper/tag.h"
 
@@ -27,10 +28,7 @@ std::shared_ptr<SinkT> get_or_create_sink(std::string_view name,
         .get_or_create_sink<SinkT>(name, args...);
 }
 
-inline auto get_default_sink()
-{
-    return papper::get_or_create_sink<ConsoleSink>("papper_default_sink");
-}
+std::shared_ptr<ConsoleSink> get_default_sink();
 
 template <typename... SinkTs>
     requires(std::derived_from<SinkTs, Sink> && ...)
@@ -48,7 +46,7 @@ inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
     if (found_null_sink)
     {
         detail::diagnostics::report(
-            DiagnosticLevel::Warning,
+            diagnostics::DiagnosticLevel::Warning,
             "Called set_sinks() with at least one sink being nullptr. "
             "Ignoring the call.");
         return;
@@ -61,53 +59,13 @@ inline void set_sinks(std::shared_ptr<SinkTs>... sinks)
     detail::push_control_event(detail::ControlEventType::SetSinks, event);
 }
 
-inline void register_sink(std::shared_ptr<Sink> sink)
-{
-    if (sink == nullptr)
-    {
-        detail::diagnostics::report(DiagnosticLevel::Warning,
-                                    "Called register_sink() with a sink that "
-                                    "is nullptr. Ignoring the call.");
-        return;
-    }
+void register_sink(std::shared_ptr<Sink> sink);
 
-    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
-        = detail::pack_sinks_into_id_mask(sink);
-    detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
-    detail::push_control_event(detail::ControlEventType::RegisterSink, event);
-}
+void unregister_sink(std::shared_ptr<Sink> sink);
 
-inline void unregister_sink(std::shared_ptr<Sink> sink)
-{
-    if (sink == nullptr)
-    {
-        detail::diagnostics::report(
-            DiagnosticLevel::Warning,
-            "Called unregister_sink() with a sink that "
-            "is nullptr. Ignoring the call.");
-        return;
-    }
+void set_min_level(const LogLevel level);
 
-    const std::bitset<PAPPER_MAX_NUM_SINKS> mask
-        = detail::pack_sinks_into_id_mask(sink);
-    detail::ControlEvent event;
-    event.sink = detail::SinkEventData{ .sink_id_mask = &mask };
-    detail::push_control_event(detail::ControlEventType::UnregisterSink,
-                               event);
-}
-
-inline void set_min_level(const LogLevel level)
-{
-    detail::SinkStore::get_or_create_instance().set_min_level_for_all_sinks(
-        level);
-}
-
-inline void set_filter(detail::FilterFn filter_fn)
-{
-    detail::SinkStore::get_or_create_instance().set_filter_for_all_sinks(
-        filter_fn);
-}
+void set_filter(FilterFn filter_fn);
 
 template <detail::FilterExpression Expr>
 inline void set_filter(Expr filter_expr)
@@ -117,13 +75,10 @@ inline void set_filter(Expr filter_expr)
     });
 }
 
-inline void clear_filter()
-{
-    detail::SinkStore::get_or_create_instance().clear_filter_for_all_sinks();
-}
+void clear_filter();
 
 template <typename T>
-    requires std::derived_from<T, detail::Formatter>
+    requires std::derived_from<T, Formatter>
 auto set_formatter(T formatter)
 {
     detail::SinkStore::get_or_create_instance().set_formatter_for_all_sinks(
@@ -141,23 +96,13 @@ auto set_formatter()
 }
 
 // Sets colors for all sinks
-inline void set_colors(const ColorConfig& colors)
-{
-    detail::SinkStore::get_or_create_instance().set_colors_for_all_sinks(
-        colors);
-}
+void set_colors(const ColorConfig& colors);
 
 // Enables color for all sinks
-inline void enable_colors()
-{
-    detail::SinkStore::get_or_create_instance().enable_colors_for_all_sinks();
-}
+void enable_colors();
 
 // Disables color for all sinks
-inline void disable_colors()
-{
-    detail::SinkStore::get_or_create_instance().disable_colors_for_all_sinks();
-}
+void disable_colors();
 
 /* Exclusive tags */
 
@@ -179,7 +124,7 @@ inline auto make_exclusive(const Tag& tag, std::shared_ptr<SinkTs>... sinks)
 
     if (found_null_sink)
     {
-        detail::diagnostics::report(DiagnosticLevel::Warning,
+        detail::diagnostics::report(diagnostics::DiagnosticLevel::Warning,
                                     "Called make_exclusive() with at "
                                     "least one sink being nullptr. "
                                     "Ignoring the call.");
@@ -196,121 +141,48 @@ inline auto make_exclusive(const Tag& tag, std::shared_ptr<SinkTs>... sinks)
                                event);
 }
 
-inline void clear_exclusivity(const Tag& tag)
-{
-    detail::ControlEvent event;
-    event.tag_exclusivity.tag_id = tag.id();
-    event.tag_exclusivity.sink_id_mask = nullptr;
-    detail::push_control_event(detail::ControlEventType::ClearTagExclusivity,
-                               event);
-}
+void clear_exclusivity(const Tag& tag);
 
 /* Thread and queue configuration */
 
 // Initializes the backend and initializes and allocates memory for the
 // thread's queue
-inline void init_thread(const size_t queue_size
-                        = detail::globals::default_queue_size)
-{
-    detail::init_thread_context(queue_size);
-}
+void init_thread(const size_t queue_size
+                 = detail::globals::default_queue_size);
 
 // Sets the default queue size for threads created in the future.
 // Can still be overridden by allocate()
 // Will NOT reallocate/touch existing thread queues, only the default is
 // affected
-inline void set_default_queue_size(const size_t queue_size)
-{
-    detail::globals::default_queue_size.store(queue_size);
-}
+void set_default_queue_size(const size_t queue_size);
 
-inline void set_thread_name(std::string_view name)
-{
-    // Since push_control_event blocks and the backend copies the name, the
-    // lifetime of the passed string_view does not matter
-    detail::ControlEvent event;
-    event.set_thread_name
-        = detail::SetThreadNameEventData{ .name = name.data(),
-                                          .name_size = name.size() };
-    detail::push_control_event(detail::ControlEventType::SetThreadName, event);
-}
+void set_thread_name(std::string_view name);
 
 /* Backend configuration */
 
-inline void set_backend_flush_interval(std::chrono::nanoseconds interval)
-{
-    if (interval.count() < 0)
-    {
-        detail::diagnostics::report(DiagnosticLevel::Warning,
-                                    "Called set_backend_flush_interval() with "
-                                    "a negative interval. Clamping to 0.");
-        interval = std::chrono::nanoseconds::zero();
-    }
+void set_backend_flush_interval(std::chrono::nanoseconds interval);
 
-    detail::ControlEvent event;
-    event.flush_interval = detail::FlushIntervalEventData{ interval };
-    detail::push_control_event(detail::ControlEventType::FlushInterval, event);
-}
+void set_backend_sleep_duration(std::chrono::nanoseconds duration);
 
-inline void set_backend_sleep_duration(std::chrono::nanoseconds duration)
-{
-    if (duration.count() < 0)
-    {
-        detail::diagnostics::report(DiagnosticLevel::Warning,
-                                    "Called set_backend_sleep_duration() with "
-                                    "a negative duration. Clamping to 0.");
-        duration = std::chrono::nanoseconds::zero();
-    }
+void set_backend_clock_resync_interval(std::chrono::nanoseconds interval);
 
-    detail::ControlEvent event;
-    event.sleep_duration = detail::SleepDurationEventData{ duration };
-    detail::push_control_event(detail::ControlEventType::SleepDuration, event);
-}
-
-inline void
-set_backend_clock_resync_interval(std::chrono::nanoseconds interval)
-{
-    if (interval.count() < 0)
-    {
-        detail::diagnostics::report(
-            DiagnosticLevel::Warning,
-            "Called set_backend_clock_resync_interval() with a negative "
-            "interval. Clamping to 0.");
-        interval = std::chrono::nanoseconds::zero();
-    }
-
-    detail::ControlEvent event;
-    event.clock_resync = detail::ClockResyncIntervalEventData{ interval };
-    detail::push_control_event(detail::ControlEventType::ClockResyncInterval,
-                               event);
-}
-//
 // Returns true if pinning was successful, false otherwise
 // Only linux supported for now, so will always return false for any other
 // platform
-inline bool pin_backend_thread(const int cpu_id)
-{
-    detail::ControlEvent event;
-    event.cpu_affinity = detail::CPUAffinityEventData{ cpu_id };
-    return detail::push_control_event(detail::ControlEventType::CPUAffinity,
-                                      event)
-           == detail::ControlEventResult::Succeeded;
-}
+bool pin_backend_thread(const int cpu_id);
 
 /* Misc */
 
-inline void flush()
-{
-    detail::ControlEvent event;
-    detail::push_control_event(detail::ControlEventType::Flush, event);
-}
-
-inline void set_diagnostic_handler(DiagnosticHandler handler)
-{
-    detail::diagnostics::diagnostic_handler.store(handler);
-}
+void flush();
 
 } // end namespace papper
+
+namespace papper::diagnostics
+{
+
+void set_diagnostic_handler(diagnostics::DiagnosticHandler handler);
+
+}
 
 // clang-format off
 

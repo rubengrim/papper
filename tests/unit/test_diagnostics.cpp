@@ -3,10 +3,10 @@
 #include <string>
 #include <vector>
 
-#include "papper/detail/diagnostics.h"
+#include "papper/diagnostics.h"
 
-using papper::DiagnosticHandler;
-using papper::DiagnosticLevel;
+using papper::diagnostics::DiagnosticHandler;
+using papper::diagnostics::DiagnosticLevel;
 namespace diagnostics = papper::detail::diagnostics;
 
 namespace
@@ -49,50 +49,50 @@ struct ScopedCapture
 TEST_SUITE("Diagnostics")
 {
 
-TEST_CASE("the default handler is installed")
-{
-    CHECK(diagnostics::diagnostic_handler.load()
-          == &diagnostics::default_diagnostic_handler);
-}
+    TEST_CASE("the default handler is installed")
+    {
+        CHECK(diagnostics::diagnostic_handler.load()
+              == &diagnostics::default_diagnostic_handler);
+    }
 
-TEST_CASE("report forwards level and formatted message to the handler")
-{
-    ScopedCapture capture;
+    TEST_CASE("report forwards level and formatted message to the handler")
+    {
+        ScopedCapture capture;
 
-    diagnostics::report(DiagnosticLevel::Warning, "plain message");
-    diagnostics::report(DiagnosticLevel::Error,
-                        "value %d, string %s, size %zu",
-                        42,
-                        "abc",
-                        (size_t)7);
+        diagnostics::report(DiagnosticLevel::Warning, "plain message");
+        diagnostics::report(DiagnosticLevel::Error,
+                            "value %d, string %s, size %zu",
+                            42,
+                            "abc",
+                            (size_t)7);
 
-    REQUIRE(captured.size() == 2);
-    CHECK(captured[0].level == DiagnosticLevel::Warning);
-    CHECK(captured[0].message == "plain message");
-    CHECK(captured[1].level == DiagnosticLevel::Error);
-    CHECK(captured[1].message == "value 42, string abc, size 7");
-}
+        REQUIRE(captured.size() == 2);
+        CHECK(captured[0].level == DiagnosticLevel::Warning);
+        CHECK(captured[0].message == "plain message");
+        CHECK(captured[1].level == DiagnosticLevel::Error);
+        CHECK(captured[1].message == "value 42, string abc, size 7");
+    }
 
-TEST_CASE("long messages are truncated instead of overflowing")
-{
-    ScopedCapture capture;
+    TEST_CASE("long messages are truncated instead of overflowing")
+    {
+        ScopedCapture capture;
 
-    const std::string long_str(2000, 'x');
-    diagnostics::report(DiagnosticLevel::Warning, "%s", long_str.c_str());
+        const std::string long_str(2000, 'x');
+        diagnostics::report(DiagnosticLevel::Warning, "%s", long_str.c_str());
 
-    REQUIRE(captured.size() == 1);
-    CHECK(captured[0].message.size() == 511);
-    CHECK(captured[0].message == std::string(511, 'x'));
-}
+        REQUIRE(captured.size() == 1);
+        CHECK(captured[0].message.size() == 511);
+        CHECK(captured[0].message == std::string(511, 'x'));
+    }
 
-TEST_CASE("a null handler silences diagnostics")
-{
-    ScopedCapture capture;
-    diagnostics::diagnostic_handler.store(nullptr);
+    TEST_CASE("a null handler silences diagnostics")
+    {
+        ScopedCapture capture;
+        diagnostics::diagnostic_handler.store(nullptr);
 
-    // Must not crash
-    diagnostics::report(DiagnosticLevel::Error, "nobody hears this");
-    CHECK(captured.empty());
-}
+        // Must not crash
+        diagnostics::report(DiagnosticLevel::Error, "nobody hears this");
+        CHECK(captured.empty());
+    }
 
 } // TEST_SUITE("Diagnostics")

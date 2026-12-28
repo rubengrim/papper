@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstddef>
 #include <iterator>
-#include <memory>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -16,11 +15,11 @@
 #include <fmt/format.h>
 
 #include "papper/color.h"
-#include "papper/detail/formatter.h"
 #include "papper/detail/globals.h"
 #include "papper/detail/static_string.h"
 #include "papper/detail/time_format.h"
 #include "papper/field.h"
+#include "papper/formatter.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
 #include "papper/tag.h"
@@ -793,7 +792,7 @@ inline void append_tags(std::string& out, const TagSetView& tags)
         }
 
         is_first = false;
-        out += PAPPER_TAG_MARKER;
+        out += '#';
         out += name;
     }
 }

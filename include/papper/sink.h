@@ -1,15 +1,13 @@
 #pragma once
 
-#include <concepts>
 #include <fmt/format.h>
 
 #include <functional>
-#include <memory>
 
 #include "papper/color.h"
 #include "papper/detail/filter_core.h"
-#include "papper/detail/formatter.h"
 #include "papper/detail/pattern_formatter.h"
+#include "papper/formatter.h"
 #include "papper/level.h"
 #include "papper/log_event.h"
 #include "papper/util.h"
@@ -51,11 +49,11 @@ class Sink
             nullptr);
     }
 
-    void set_filter(detail::FilterFn filter_fn)
+    void set_filter(FilterFn filter_fn)
     {
         run_on_backend(
             [](void* self, void* fn, void*) {
-                ((Sink*)self)->_filter_fn = std::move(*(detail::FilterFn*)fn);
+                ((Sink*)self)->_filter_fn = std::move(*(FilterFn*)fn);
             },
             this,
             &filter_fn,
@@ -81,7 +79,7 @@ class Sink
     }
 
     template <typename T>
-        requires std::derived_from<T, detail::Formatter>
+        requires std::derived_from<T, Formatter>
     auto set_formatter(T formatter)
     {
         set_formatter(std::make_unique<T>(std::move(formatter)));
@@ -129,7 +127,7 @@ class Sink
     }
 
   protected:
-    /* Members that can/must be overriden/defined by derived sink classes */
+    /* Members that can/must be overriden/defined by derived sink classes: */
 
     virtual void write(const LogEventData&) = 0;
 
@@ -190,10 +188,11 @@ class Sink
 
     // Must be called by SinkStore after this sink has been constructed to set
     // defaults
-    void init_common_sink_members(
-        const uint32_t id, LogLevel min_level, detail::FilterFn filter_fn,
-        std::shared_ptr<const detail::Formatter> pattern,
-        const ColorConfig& colors, bool colors_enabled)
+    void init_common_sink_members(const uint32_t id, LogLevel min_level,
+                                  FilterFn filter_fn,
+                                  std::shared_ptr<const Formatter> pattern,
+                                  const ColorConfig& colors,
+                                  bool colors_enabled)
     {
         _id = id;
         _min_level = min_level;
@@ -206,12 +205,12 @@ class Sink
     // Private overload for set_pattern() which takes an already created
     // formatter
     // Called by SinkStore
-    void set_formatter(std::shared_ptr<detail::Formatter> formatter)
+    void set_formatter(std::shared_ptr<Formatter> formatter)
     {
         run_on_backend(
             [](void* self, void* formatter, void*) {
                 ((Sink*)self)->_formatter
-                    = *(std::shared_ptr<const detail::Formatter>*)formatter;
+                    = *(std::shared_ptr<const Formatter>*)formatter;
             },
             this,
             &formatter,
@@ -222,8 +221,8 @@ class Sink
     // These are initialized by SinkStore via init_common_sink_members()
     uint32_t _id;
     LogLevel _min_level;
-    detail::FilterFn _filter_fn;
-    std::shared_ptr<const detail::Formatter> _formatter;
+    FilterFn _filter_fn;
+    std::shared_ptr<const Formatter> _formatter;
     ColorConfig _colors;
     bool _colors_enabled;
 };

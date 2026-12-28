@@ -97,12 +97,12 @@ enum ThreadControlEventStatus
 // NotProcessed means that the backend never processed the event, so freeup of
 // any dynamic mamory sent in the event lies on the caller
 //
-// Succeeded means that the event was processed sucessfully. Backend is
-// responsible for memory cleanup
+// Succeeded means that the event was processed sucessfully and the backend
+// owns the memory
 //
 // Failed means that the event was processed but that it failed, for instance
 // if a CPUAffinity control event was processed but the cpu does not support
-// setting cpu affinity. Backend is responsible for memory cleanup here also.
+// setting cpu affinity. Backend is responsible for memory cleanup also here.
 enum class ControlEventResult
 {
     NotProcessed,
@@ -182,10 +182,13 @@ inline constexpr size_t control_event_encoded_size
     = sizeof(EventHeader) + sizeof(ControlEventType) + sizeof(ControlEvent)
       + sizeof(std::atomic<ThreadControlEventStatus>*);
 
-// Defined in frontend.h but declared here so that headers frontend.h depends
-// on can push control events without including frontend.h
-inline ControlEventResult push_control_event(ControlEventType type,
-                                             const ControlEvent& event);
+// Pushes a control event to the queue and blocks until the backend has handled
+// it. Defined in frontend.cpp, since it uses the thread's queue
+//
+// See ThreadControlEventStatus for event state handling and ControlEventResult
+// for who is responsible for freeing any dynamic memory sent in an event
+ControlEventResult push_control_event(ControlEventType type,
+                                      const ControlEvent& event);
 
 }
 
