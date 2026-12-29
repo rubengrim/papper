@@ -98,13 +98,11 @@ auto set_formatter(T formatter)
 }
 
 // Sets the pattern for all sinks
-template <detail::StaticString PatternStr, size_t MaxFields = 16,
-          size_t MaxFmtStrLen = 1000>
+template <detail::StaticString PatternStr>
 auto set_formatter()
 {
     detail::SinkStore::get_or_create_instance().set_formatter_for_all_sinks(
-        std::make_shared<
-            detail::PatternFormatter<PatternStr, MaxFields, MaxFmtStrLen>>());
+        std::make_shared<detail::PatternFormatter<PatternStr>>());
 }
 
 // Sets colors for all sinks

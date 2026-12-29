@@ -3,13 +3,18 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <iterator>
+#include <memory>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
+#include <fmt/args.h>
 #include <fmt/chrono.h>
 #include <fmt/compile.h>
 #include <fmt/format.h>
@@ -18,6 +23,7 @@
 #include "papper/detail/globals.h"
 #include "papper/detail/static_string.h"
 #include "papper/detail/time_format.h"
+#include "papper/diagnostics.h"
 #include "papper/field.h"
 #include "papper/formatter.h"
 #include "papper/level.h"
@@ -80,22 +86,54 @@ struct PatternField
     size_t after_length = 0;
 };
 
+// Every parsing error and its message, shared by PatternFormatter and
+// RuntimePatternFormatter. It's a macro since static_assert only accepts
+// string literals as messages
+#define PAPPER_PARSING_ERRORS                                                 \
+    X(UnterminatedBrace, "unterminated '{'")                                  \
+    X(UnmatchedClosingBrace, "'}' with no matching opening brace '{'")        \
+    X(EmptyField, "empty '{}'")                                               \
+    X(UnknownFieldType, "unknown field type")                                 \
+    X(InvalidFieldSpec,                                                       \
+      "unknown format spec or invalid field/spec combination")                \
+    X(InvalidSurroundSpec,                                                    \
+      "the spec of a {tags} or {namedfields} field must contain exactly one " \
+      "unescaped '*', which marks where the value goes, like {tags: [*]}")    \
+    X(InvalidEscape,                                                          \
+      "only these characters can be escaped with a backslash in the spec of " \
+      "a {tags} or {namedfields} field: \\ : * { }")                          \
+    X(InvalidFieldSyntax, "field with invalid syntax")                        \
+    X(TooManyFields,                                                          \
+      "too many fields (the limit can be raised with the CMake variable "     \
+      "PAPPER_MAX_PATTERN_FIELDS)")                                           \
+    X(ExceedsMaxFmtStrLen,                                                    \
+      "too long when expanded into a format string (the limit can be raised " \
+      "with the CMake variable PAPPER_MAX_PATTERN_LENGTH)")
+
 enum class ParsingError
 {
     None,
-    UnterminatedBrace,
-    UnmatchedClosingBrace,
-    EmptyField,
-    UnknownFieldType,
-    InvalidFieldSpec,
-    InvalidSurroundSpec,
-    InvalidEscape,
-    InvalidFieldSyntax,
-    TooManyFields,
-    ExceedsMaxFmtStrLen,
+#define X(name, message) name,
+    PAPPER_PARSING_ERRORS
+#undef X
 };
 
-consteval bool validate_custom_color_spec(const std::string_view color_spec)
+constexpr const char* get_parsing_error_message(const ParsingError error)
+{
+    switch (error)
+    {
+    case ParsingError::None:
+        return "no error";
+#define X(name, message)                                                      \
+    case ParsingError::name:                                                  \
+        return message;
+        PAPPER_PARSING_ERRORS
+#undef X
+    }
+    return "unknown error";
+}
+
+constexpr bool validate_custom_color_spec(const std::string_view color_spec)
 {
     for (auto name_it : std::views::split(color_spec, ','))
     {
@@ -111,7 +149,7 @@ consteval bool validate_custom_color_spec(const std::string_view color_spec)
 
 // Find the next occurrence of c which isn't escaped with a backslash. Returns
 // npos if there is none
-consteval size_t find_unescaped(const std::string_view str, const char c,
+constexpr size_t find_unescaped(const std::string_view str, const char c,
                                 const size_t start)
 {
     for (size_t i = start; i < str.size(); i++)
@@ -130,7 +168,7 @@ consteval size_t find_unescaped(const std::string_view str, const char c,
 }
 
 // Only some characters may be escaped in the surround spec
-consteval bool validate_escapes(const std::string_view spec)
+constexpr bool validate_escapes(const std::string_view spec)
 {
     for (size_t i = 0; i < spec.size(); i++)
     {
@@ -153,7 +191,7 @@ consteval bool validate_escapes(const std::string_view spec)
 
 // A surround spec must contain exactly one unescaped *, which marks where the
 // value goes
-consteval std::optional<ParsingError>
+constexpr std::optional<ParsingError>
 validate_surround_spec(const std::string_view spec)
 {
     if (!validate_escapes(spec))
@@ -173,7 +211,7 @@ validate_surround_spec(const std::string_view spec)
 
 // Given a type name and spec name, get the corresponding PatternField variant
 // Optionally returns a ParsingError
-consteval std::optional<ParsingError>
+constexpr std::optional<ParsingError>
 get_and_validate_field(const std::string_view field_name,
                        const std::string_view spec, PatternField& field)
 {
@@ -353,7 +391,7 @@ get_and_validate_field(const std::string_view field_name,
     return ParsingError::UnknownFieldType;
 }
 
-consteval bool validate_align_spec(std::string_view align)
+constexpr bool validate_align_spec(std::string_view align)
 {
     char positioning = align[0];
     if (positioning != '<' && positioning != '>' && positioning != '^')
@@ -378,25 +416,19 @@ consteval bool validate_align_spec(std::string_view align)
     return true;
 }
 
-template <size_t MaxFmtStrLen, size_t MaxFields>
 struct Pattern
 {
-    constexpr std::string_view fmt_str_to_sv() const
+    constexpr std::string_view to_string_view() const
     {
         return std::string_view(fmt_str, fmt_str_len);
     }
 
-    constexpr size_t get_max_fmt_str_len()
-    {
-        return MaxFmtStrLen;
-    }
-
     ParsingError error = ParsingError::None;
 
-    char fmt_str[MaxFmtStrLen];
+    char fmt_str[PAPPER_MAX_PATTERN_LENGTH];
     size_t fmt_str_len = 0;
 
-    PatternField fields[MaxFields];
+    PatternField fields[PAPPER_MAX_PATTERN_FIELDS];
     size_t field_count = 0;
 };
 
@@ -404,17 +436,16 @@ struct Pattern
 // For instance, {time:HMSus} will be expanded into {}.{:06}
 // Others like {time:HMS} can be expanded into {} and don't need special
 // handling
-template <typename ParsedPatternT>
-consteval std::optional<ParsingError>
+constexpr std::optional<ParsingError>
 expand_field(const PatternField field, std::string_view spec_name,
              std::string_view align_spec, const bool drop_color_fields,
-             ParsedPatternT& result)
+             Pattern& result)
 {
     // Returns true if the fmt str length max was exceeded, false otherwise
     auto push_to_result = [&](std::string_view str) -> bool {
         for (auto c : str)
         {
-            if (result.fmt_str_len >= result.get_max_fmt_str_len())
+            if (result.fmt_str_len >= PAPPER_MAX_PATTERN_LENGTH)
             {
                 return true;
             }
@@ -491,16 +522,18 @@ expand_field(const PatternField field, std::string_view spec_name,
     return {};
 }
 
-template <StaticString PatternStr, size_t MaxFields, size_t MaxFmtStrLen>
-consteval auto parse_pattern(bool ignore_color_fields)
+// Used at compile time by PatternFormatter and at runtime by
+// RuntimePatternFormatter
+constexpr Pattern parse_pattern(const std::string_view pattern,
+                                const bool ignore_color_fields)
 {
-    Pattern<MaxFmtStrLen, MaxFields> result{};
+    Pattern result{};
 
-    const size_t size = PatternStr.size;
+    const size_t size = pattern.size();
     size_t i = 0;
 
     auto push_char = [&result](char c) {
-        if (result.fmt_str_len < MaxFmtStrLen)
+        if (result.fmt_str_len < PAPPER_MAX_PATTERN_LENGTH)
         {
             result.fmt_str[result.fmt_str_len++] = c;
             return false;
@@ -520,12 +553,12 @@ consteval auto parse_pattern(bool ignore_color_fields)
 
     while (i < size)
     {
-        char c = PatternStr.data[i];
+        char c = pattern[i];
 
         if (c == '{')
         {
             // Check for escape sequence '{{'
-            if (i + 1 < size && PatternStr.data[i + 1] == '{')
+            if (i + 1 < size && pattern[i + 1] == '{')
             {
                 // Forward escape sequence to fmt::vformat
                 PUSH_CHAR_SAFE('{');
@@ -536,15 +569,15 @@ consteval auto parse_pattern(bool ignore_color_fields)
 
             // Try to find the matching closing bracket
             const size_t bracket_close_idx
-                = find_unescaped({ PatternStr.data.data(), size }, '}', i + 1);
+                = find_unescaped(pattern, '}', i + 1);
             if (bracket_close_idx == std::string_view::npos)
             {
                 result.error = ParsingError::UnterminatedBrace;
                 return result;
             }
 
-            std::string_view field_content{ &PatternStr.data[i + 1],
-                                            bracket_close_idx - i - 1 };
+            const std::string_view field_content
+                = pattern.substr(i + 1, bracket_close_idx - i - 1);
 
             if (field_content.empty())
             {
@@ -606,8 +639,7 @@ consteval auto parse_pattern(bool ignore_color_fields)
 
             if (field.spec == PatternFieldSpec::Surround)
             {
-                const size_t spec_start
-                    = spec_name.data() - PatternStr.data.data();
+                const size_t spec_start = spec_name.data() - pattern.data();
                 const size_t star_idx = find_unescaped(spec_name, '*', 0);
                 field.before_start = spec_start;
                 field.before_length = star_idx;
@@ -615,7 +647,7 @@ consteval auto parse_pattern(bool ignore_color_fields)
                 field.after_length = spec_name.size() - star_idx - 1;
             }
 
-            if (result.field_count >= MaxFields)
+            if (result.field_count >= PAPPER_MAX_PATTERN_FIELDS)
             {
                 result.error = ParsingError::TooManyFields;
                 return result;
@@ -625,7 +657,7 @@ consteval auto parse_pattern(bool ignore_color_fields)
             {
                 // Only ColorLevel fields should be registered as actual fields
                 // to be formatted at runtime, ColorReset or ColorCustom are
-                // hardcoded into the fmt str at compile time
+                // hardcoded into the fmt str when parsing
                 if (!ignore_color_fields
                     && field.spec == PatternFieldSpec::ColorLevel)
                 {
@@ -658,7 +690,7 @@ consteval auto parse_pattern(bool ignore_color_fields)
         if (c == '}')
         {
             // Check for escape sequence '}}' and forward it if found
-            if (i + 1 < size && PatternStr.data[i + 1] == '}')
+            if (i + 1 < size && pattern[i + 1] == '}')
             {
                 PUSH_CHAR_SAFE('}');
                 PUSH_CHAR_SAFE('}');
@@ -678,105 +710,18 @@ consteval auto parse_pattern(bool ignore_color_fields)
     return result;
 }
 
-// Splits the time into its HMS part and, depending on spec, its
-// microsecond/nanosecond part
-template <PatternField Field>
-inline auto process_HMS_time_arg(const TimePoint& timepoint)
+// Appends text to out without the escaping backslashes
+template <typename OutT>
+constexpr void append_unescaped(OutT& out, const std::string_view text)
 {
-    const std::string_view HMS_part = get_hms_text<TimeZone::Local>(timepoint);
-
-    if constexpr (Field.spec == PatternFieldSpec::TimeHMS)
+    for (size_t i = 0; i < text.size(); i++)
     {
-        return std::make_tuple(HMS_part);
-    }
-    else if constexpr (Field.spec == PatternFieldSpec::TimeHMSus)
-    {
-        return std::make_tuple(HMS_part,
-                               get_subsecond_part<std::chrono::microseconds>(
-                                   timepoint.in_local_time()));
-    }
-    else if constexpr (Field.spec == PatternFieldSpec::TimeHMSns)
-    {
-        return std::make_tuple(HMS_part,
-                               get_subsecond_part<std::chrono::nanoseconds>(
-                                   timepoint.in_local_time()));
-    }
-}
-
-consteval DateLayout get_date_layout(const PatternFieldSpec spec)
-{
-    switch (spec)
-    {
-    case PatternFieldSpec::DateYMD:
-        return DateLayout::YMD;
-    case PatternFieldSpec::DateMDY:
-        return DateLayout::MDY;
-    case PatternFieldSpec::DateYMDSlash:
-        return DateLayout::YMDSlash;
-    case PatternFieldSpec::DateMDYSlash:
-        return DateLayout::MDYSlash;
-    default:
-        throw "not a date spec";
-    }
-}
-
-template <PatternField Field>
-inline auto process_date_arg(const TimePoint& timepoint)
-{
-    return std::make_tuple(
-        get_date_text<TimeZone::Local, get_date_layout(Field.spec)>(
-            timepoint));
-}
-
-template <size_t MaxSize>
-struct UnescapedText
-{
-    constexpr std::string_view sv() const
-    {
-        return { data.data(), size };
-    }
-
-    std::array<char, MaxSize> data = {};
-    size_t size = 0;
-};
-
-// Copies a part of the pattern string without the escaping backslashes
-template <StaticString PatternStr, size_t Start, size_t Length>
-consteval UnescapedText<Length> unescape()
-{
-    UnescapedText<Length> result;
-
-    for (size_t i = Start; i < Start + Length; i++)
-    {
-        if (PatternStr.data[i] == '\\')
+        if (text[i] == '\\')
         {
             i++;
         }
 
-        result.data[result.size++] = PatternStr.data[i];
-    }
-    return result;
-}
-
-template <StaticString PatternStr, size_t Start, size_t Length>
-inline constexpr UnescapedText<Length> unescaped_text
-    = unescape<PatternStr, Start, Length>();
-
-// Get the text to output before and after the value of a field which can be
-// empty
-template <StaticString PatternStr, PatternField Field>
-constexpr std::pair<std::string_view, std::string_view> get_surrounding_text()
-{
-    if constexpr (Field.spec == PatternFieldSpec::Surround)
-    {
-        return {
-            unescaped_text<PatternStr, Field.before_start, Field.before_length>.sv(),
-            unescaped_text<PatternStr, Field.after_start, Field.after_length>.sv()
-        };
-    }
-    else // PatternFieldSpec::None
-    {
-        return { "", "" };
+        out.push_back(text[i]);
     }
 }
 
@@ -797,142 +742,69 @@ inline void append_tags(std::string& out, const TagSetView& tags)
     }
 }
 
-// Some arguments need to be processed and/or expanded into multiple arguments,
-// which happens here
-template <StaticString PatternStr, PatternField Field, typename ArgType>
-auto expand_and_process_arg(const ArgType& arg)
+inline std::string_view get_file_name(const std::string_view path)
 {
-    if constexpr (Field.type == PatternFieldType::Time)
-    {
-        if constexpr (Field.spec == PatternFieldSpec::TimeNS)
-        {
-            // For the NS spec, just return the raw ns timestamp without
-            // converting to local time
-            return std::make_tuple(arg.utc_time.time_since_epoch().count());
-        }
-        else
-        {
-            return process_HMS_time_arg<Field>(arg);
-        }
-    }
-    else if constexpr (Field.type == PatternFieldType::Date)
-    {
-        return process_date_arg<Field>(arg);
-    }
-    else if constexpr (Field.type == PatternFieldType::File
-                       && Field.spec == PatternFieldSpec::FileNameOnly)
-    {
-        std::string_view path_sv = arg;
-        std::string_view filename
-            = path_sv.substr(path_sv.find_last_of("/\\") + 1);
-        return std::make_tuple(filename);
-    }
-    else if constexpr (Field.type == PatternFieldType::Tags
-                       || Field.type == PatternFieldType::NamedFields)
-    {
-        // This can't be a regular static string because it will be destroyed
-        // with atexit, while the backend continues to process events
-        //
-        // It's never destroyed but that's fine
-        static std::string& buffer = *(new std::string{});
-
-        buffer.clear();
-
-        if constexpr (Field.type == PatternFieldType::Tags)
-        {
-            if (arg.n_tags() > 0)
-            {
-                constexpr auto surrounding
-                    = get_surrounding_text<PatternStr, Field>();
-
-                buffer += surrounding.first;
-                append_tags(buffer, arg);
-                buffer += surrounding.second;
-            }
-        }
-        else
-        {
-            if (!arg.empty())
-            {
-                constexpr auto surrounding
-                    = get_surrounding_text<PatternStr, Field>();
-
-                buffer += surrounding.first;
-                append_fields<false>(buffer, arg);
-                buffer += surrounding.second;
-            }
-        }
-
-        return std::make_tuple(std::string_view{ buffer });
-    }
-    else
-    {
-        // In most cases nothing needs to be done
-        return std::make_tuple(arg);
-    }
+    return path.substr(path.find_last_of("/\\") + 1);
 }
 
-template <PatternField Field>
-constexpr std::string_view level_to_name(LogLevel level)
+constexpr std::string_view level_to_name_normal(const LogLevel level)
 {
+    switch (level)
+    {
+    case LogLevel::Trace:
+        return "TRACE";
+    case LogLevel::Debug:
+        return "DEBUG";
+    case LogLevel::Info:
+        return "INFO";
+    case LogLevel::Warn:
+        return "WARN";
+    case LogLevel::Error:
+        return "ERROR";
+    case LogLevel::Fatal:
+        return "FATAL";
+    }
+    return "UNKNOWN";
+}
 
-    if constexpr (Field.spec == PatternFieldSpec::LevelPadded)
+constexpr std::string_view level_to_name_padded(const LogLevel level)
+{
+    switch (level)
     {
-        switch (level)
-        {
-        case LogLevel::Trace:
-            return "TRACE";
-        case LogLevel::Debug:
-            return "DEBUG";
-        case LogLevel::Info:
-            return "INFO ";
-        case LogLevel::Warn:
-            return "WARN ";
-        case LogLevel::Error:
-            return "ERROR";
-        case LogLevel::Fatal:
-            return "FATAL";
-        }
-        return "UNKNOWN";
+    case LogLevel::Trace:
+        return "TRACE";
+    case LogLevel::Debug:
+        return "DEBUG";
+    case LogLevel::Info:
+        return "INFO ";
+    case LogLevel::Warn:
+        return "WARN ";
+    case LogLevel::Error:
+        return "ERROR";
+    case LogLevel::Fatal:
+        return "FATAL";
     }
-    else if constexpr (Field.spec == PatternFieldSpec::LevelShort)
+    return "UNKNOWN";
+}
+
+constexpr std::string_view level_to_name_short(const LogLevel level)
+{
+    switch (level)
     {
-        switch (level)
-        {
-        case LogLevel::Trace:
-            return "T";
-        case LogLevel::Debug:
-            return "D";
-        case LogLevel::Info:
-            return "I";
-        case LogLevel::Warn:
-            return "W";
-        case LogLevel::Error:
-            return "E";
-        case LogLevel::Fatal:
-            return "F";
-        }
-        return "UNKNOWN";
+    case LogLevel::Trace:
+        return "T";
+    case LogLevel::Debug:
+        return "D";
+    case LogLevel::Info:
+        return "I";
+    case LogLevel::Warn:
+        return "W";
+    case LogLevel::Error:
+        return "E";
+    case LogLevel::Fatal:
+        return "F";
     }
-    else
-    {
-        switch (level)
-        {
-        case LogLevel::Trace:
-            return "TRACE";
-        case LogLevel::Debug:
-            return "DEBUG";
-        case LogLevel::Info:
-            return "INFO";
-        case LogLevel::Warn:
-            return "WARN";
-        case LogLevel::Error:
-            return "ERROR";
-        case LogLevel::Fatal:
-            return "FATAL";
-        }
-        return "UNKNOWN";
-    }
+    return "UNKNOWN";
 }
 
 inline std::string_view get_level_color(const ColorConfig& colors,
@@ -954,41 +826,7 @@ inline std::string_view get_level_color(const ColorConfig& colors,
         return "";
 }
 
-// Note to me in the future: decltype(auto) combined with return ()
-// adds a reference to the returned type, so pattern fields aren't
-// actually copied
-template <PatternField Field>
-constexpr decltype(auto) get_field(const LogEventData& data,
-                                   const ColorConfig& colors)
-{
-    if constexpr (Field.type == PatternFieldType::Level)
-        return (level_to_name<Field>(data.level));
-    else if constexpr (Field.type == PatternFieldType::Tags)
-        return (data.tags);
-    else if constexpr (Field.type == PatternFieldType::NamedFields)
-        return (data.named_fields);
-    else if constexpr (Field.type == PatternFieldType::Color)
-        return (get_level_color(colors, data.level));
-    else if constexpr (Field.type == PatternFieldType::Date)
-        return (data.timepoint);
-    else if constexpr (Field.type == PatternFieldType::Time)
-        return (data.timepoint);
-    else if constexpr (Field.type == PatternFieldType::File)
-        return (data.filename);
-    else if constexpr (Field.type == PatternFieldType::Function)
-        return (data.function_name);
-    else if constexpr (Field.type == PatternFieldType::Line)
-        return (data.linenumber);
-    else if constexpr (Field.type == PatternFieldType::Message)
-        return (data.message);
-    else if constexpr (Field.type == PatternFieldType::ThreadName)
-        return (data.thread_name);
-    else
-        static_assert(sizeof(int) == 0, "field is invalid");
-}
-
-template <StaticString PatternStr, size_t MaxFields = 16,
-          size_t MaxFmtStrLen = 512>
+template <StaticString PatternStr>
 class PatternFormatter : public Formatter
 {
   public:
@@ -997,7 +835,7 @@ class PatternFormatter : public Formatter
         format_impl<false>(
             data,
             out,
-            ColorConfig{}, // Dummy color config
+            ColorConfig{}, // Dummy config
             std::make_index_sequence<_pattern_w_colors.field_count>{});
     }
 
@@ -1012,46 +850,6 @@ class PatternFormatter : public Formatter
     }
 
   private:
-    ColorConfig _colors;
-    using PatternT = Pattern<MaxFmtStrLen, MaxFields>;
-
-    // Parse the pattern twice, the second time dropping all color fields
-    static constexpr PatternT _pattern_w_colors
-        = parse_pattern<PatternStr, MaxFields, MaxFmtStrLen>(false);
-    static constexpr PatternT _pattern_wo_colors
-        = parse_pattern<PatternStr, MaxFields, MaxFmtStrLen>(true);
-
-    // Asserts for nice error msgs
-    static_assert(_pattern_w_colors.error != ParsingError::UnterminatedBrace,
-                  "pattern contains unterminated '{'");
-    static_assert(_pattern_w_colors.error != ParsingError::EmptyField,
-                  "pattern contains empty '{}'");
-    static_assert(_pattern_w_colors.error != ParsingError::UnknownFieldType,
-                  "pattern contains unknown field type");
-    static_assert(_pattern_w_colors.error != ParsingError::InvalidFieldSpec,
-                  "pattern contains unknown format spec or invalid field/spec "
-                  "combination");
-    static_assert(_pattern_w_colors.error != ParsingError::InvalidEscape,
-                  "only these characters can be escaped with a backslash in "
-                  "the spec of a {tags} or {namedfields} field: \\ : * { }");
-    static_assert(
-        _pattern_w_colors.error != ParsingError::InvalidSurroundSpec,
-        "the spec of a {tags} or {namedfields} field must contain "
-        "exactly one unescaped '*', which marks where the value goes, like "
-        "{tags: [*]}");
-    static_assert(_pattern_w_colors.error
-                      != ParsingError::UnmatchedClosingBrace,
-                  "pattern contains '}' with no matching "
-                  "opening brace '{'");
-    static_assert(_pattern_w_colors.error != ParsingError::InvalidFieldSyntax,
-                  "pattern contains a field with invalid syntax");
-    static_assert(_pattern_w_colors.error != ParsingError::TooManyFields,
-                  "pattern contains too many fields; increase the MaxFields "
-                  "template parameter for set_pattern<>");
-    static_assert(_pattern_w_colors.error != ParsingError::ExceedsMaxFmtStrLen,
-                  "pattern expands into a format string that exceeds the max; "
-                  "increase the MaxFmtStrLen for set_pattern<>");
-
     // Serves the same purpose as FMT_COMPILE but works for string_views and
     // takes UseColors
     template <bool UseColors>
@@ -1061,9 +859,9 @@ class PatternFormatter : public Formatter
         constexpr explicit operator fmt::string_view() const
         {
             if constexpr (UseColors)
-                return _pattern_w_colors.fmt_str_to_sv();
+                return _pattern_w_colors.to_string_view();
             else
-                return _pattern_wo_colors.fmt_str_to_sv();
+                return _pattern_wo_colors.to_string_view();
         }
     };
 
@@ -1072,12 +870,11 @@ class PatternFormatter : public Formatter
                      const ColorConfig& colors,
                      std::index_sequence<I...>) const
     {
-        constexpr const PatternT& pattern
+        constexpr const Pattern& pattern
             = UseColors ? _pattern_w_colors : _pattern_wo_colors;
 
-        auto args = std::tuple_cat(
-            expand_and_process_arg<PatternStr, pattern.fields[I]>(
-                get_field<pattern.fields[I]>(data, colors))...);
+        auto args = std::tuple_cat(expand_and_process_arg<pattern.fields[I]>(
+            get_field<pattern.fields[I]>(data, colors))...);
 
         std::apply(
             [&out](const auto&... x) {
@@ -1086,6 +883,506 @@ class PatternFormatter : public Formatter
             },
             args);
     }
+
+    // Note to me in the future: decltype(auto) combined with return ()
+    // adds a reference to the returned type, so pattern fields aren't
+    // actually copied
+    template <PatternField Field>
+    static constexpr decltype(auto) get_field(const LogEventData& data,
+                                              const ColorConfig& colors)
+    {
+        if constexpr (Field.type == PatternFieldType::Level)
+            return (level_to_name<Field>(data.level));
+        else if constexpr (Field.type == PatternFieldType::Tags)
+            return (data.tags);
+        else if constexpr (Field.type == PatternFieldType::NamedFields)
+            return (data.named_fields);
+        else if constexpr (Field.type == PatternFieldType::Color)
+            return (get_level_color(colors, data.level));
+        else if constexpr (Field.type == PatternFieldType::Date)
+            return (data.timepoint);
+        else if constexpr (Field.type == PatternFieldType::Time)
+            return (data.timepoint);
+        else if constexpr (Field.type == PatternFieldType::File)
+            return (data.filename);
+        else if constexpr (Field.type == PatternFieldType::Function)
+            return (data.function_name);
+        else if constexpr (Field.type == PatternFieldType::Line)
+            return (data.linenumber);
+        else if constexpr (Field.type == PatternFieldType::Message)
+            return (data.message);
+        else if constexpr (Field.type == PatternFieldType::ThreadName)
+            return (data.thread_name);
+        else
+            static_assert(sizeof(int) == 0, "field is invalid");
+    }
+
+    template <PatternField Field>
+    static constexpr std::string_view level_to_name(LogLevel level)
+    {
+
+        if constexpr (Field.spec == PatternFieldSpec::LevelPadded)
+        {
+            return level_to_name_padded(level);
+        }
+        else if constexpr (Field.spec == PatternFieldSpec::LevelShort)
+        {
+            return level_to_name_short(level);
+        }
+        else
+        {
+            return level_to_name_normal(level);
+        }
+    }
+
+    // Splits the time into its HMS part and, depending on spec, its
+    // microsecond/nanosecond part
+    template <PatternField Field>
+    static auto process_HMS_time_arg(const TimePoint& timepoint)
+    {
+        const std::string_view HMS_part
+            = get_hms_text<TimeZone::Local>(timepoint);
+
+        if constexpr (Field.spec == PatternFieldSpec::TimeHMS)
+        {
+            return std::make_tuple(HMS_part);
+        }
+        else if constexpr (Field.spec == PatternFieldSpec::TimeHMSus)
+        {
+            return std::make_tuple(
+                HMS_part,
+                get_subsecond_part<std::chrono::microseconds>(
+                    timepoint.in_local_time()));
+        }
+        else if constexpr (Field.spec == PatternFieldSpec::TimeHMSns)
+        {
+            return std::make_tuple(
+                HMS_part,
+                get_subsecond_part<std::chrono::nanoseconds>(
+                    timepoint.in_local_time()));
+        }
+    }
+
+    static consteval DateLayout get_date_layout(const PatternFieldSpec spec)
+    {
+        switch (spec)
+        {
+        case PatternFieldSpec::DateYMD:
+            return DateLayout::YMD;
+        case PatternFieldSpec::DateMDY:
+            return DateLayout::MDY;
+        case PatternFieldSpec::DateYMDSlash:
+            return DateLayout::YMDSlash;
+        case PatternFieldSpec::DateMDYSlash:
+            return DateLayout::MDYSlash;
+        default:
+            throw "not a date spec";
+        }
+    }
+
+    template <PatternField Field>
+    static auto process_date_arg(const TimePoint& timepoint)
+    {
+        return std::make_tuple(
+            get_date_text<TimeZone::Local, get_date_layout(Field.spec)>(
+                timepoint));
+    }
+
+    template <size_t MaxSize>
+    struct UnescapedText
+    {
+        constexpr std::string_view sv() const
+        {
+            return { data.data(), size };
+        }
+
+        constexpr void push_back(const char c)
+        {
+            data[size++] = c;
+        }
+
+        std::array<char, MaxSize> data = {};
+        size_t size = 0;
+    };
+
+    // Copies a part of the pattern string without the escaping backslashes
+    template <size_t Start, size_t Length>
+    static consteval UnescapedText<Length> unescape()
+    {
+        UnescapedText<Length> result;
+        append_unescaped(result, { PatternStr.data.data() + Start, Length });
+        return result;
+    }
+
+    template <size_t Start, size_t Length>
+    static constexpr UnescapedText<Length> unescaped_text
+        = unescape<Start, Length>();
+
+    // Get the text to output before and after the value of a field which can
+    // be empty
+    template <PatternField Field>
+    static constexpr std::pair<std::string_view, std::string_view>
+    get_surrounding_text()
+    {
+        if constexpr (Field.spec == PatternFieldSpec::Surround)
+        {
+            return {
+                unescaped_text<Field.before_start, Field.before_length>.sv(),
+                unescaped_text<Field.after_start, Field.after_length>.sv()
+            };
+        }
+        else // PatternFieldSpec::None
+        {
+            return { "", "" };
+        }
+    }
+
+    // Some arguments need to be processed and/or expanded into multiple
+    // arguments, which happens here
+    template <PatternField Field, typename ArgType>
+    static auto expand_and_process_arg(const ArgType& arg)
+    {
+        if constexpr (Field.type == PatternFieldType::Time)
+        {
+            if constexpr (Field.spec == PatternFieldSpec::TimeNS)
+            {
+                // For the NS spec, just return the raw ns timestamp without
+                // converting to local time
+                return std::make_tuple(
+                    arg.utc_time.time_since_epoch().count());
+            }
+            else
+            {
+                return process_HMS_time_arg<Field>(arg);
+            }
+        }
+        else if constexpr (Field.type == PatternFieldType::Date)
+        {
+            return process_date_arg<Field>(arg);
+        }
+        else if constexpr (Field.type == PatternFieldType::File
+                           && Field.spec == PatternFieldSpec::FileNameOnly)
+        {
+            return std::make_tuple(get_file_name(arg));
+        }
+        else if constexpr (Field.type == PatternFieldType::Tags
+                           || Field.type == PatternFieldType::NamedFields)
+        {
+            // This can't be a regular static string because it will be
+            // destroyed with atexit, while the backend continues to process
+            // events
+            //
+            // It's never destroyed but that's fine
+            static std::string& buffer = *(new std::string{});
+
+            buffer.clear();
+
+            if constexpr (Field.type == PatternFieldType::Tags)
+            {
+                if (arg.n_tags() > 0)
+                {
+                    constexpr auto surrounding = get_surrounding_text<Field>();
+
+                    buffer += surrounding.first;
+                    append_tags(buffer, arg);
+                    buffer += surrounding.second;
+                }
+            }
+            else
+            {
+                if (!arg.empty())
+                {
+                    constexpr auto surrounding = get_surrounding_text<Field>();
+
+                    buffer += surrounding.first;
+                    append_fields<false>(buffer, arg);
+                    buffer += surrounding.second;
+                }
+            }
+
+            return std::make_tuple(std::string_view{ buffer });
+        }
+        else
+        {
+            // In most cases nothing needs to be done
+            return std::make_tuple(arg);
+        }
+    }
+
+  private:
+    // Parse the pattern twice, the second time dropping all color fields
+    static constexpr Pattern _pattern_w_colors
+        = parse_pattern({ PatternStr.data.data(), PatternStr.size }, false);
+    static constexpr Pattern _pattern_wo_colors
+        = parse_pattern({ PatternStr.data.data(), PatternStr.size }, true);
+
+    // Asserts so we get nice error messages
+#define X(name, message)                                                      \
+    static_assert(_pattern_w_colors.error != ParsingError::name,              \
+                  "invalid pattern: " message);
+    PAPPER_PARSING_ERRORS
+#undef X
+};
+
+// Does the same as PatternFormatter but for runtime patterns
+class RuntimePatternFormatter : public Formatter
+{
+  public:
+    // Reports an error diagnostic and returns nullptr if the pattern is
+    // invalid
+    static std::unique_ptr<RuntimePatternFormatter>
+    create(const std::string_view pattern)
+    {
+        try
+        {
+            const Pattern pattern_w_colors = parse_pattern(pattern, false);
+            if (pattern_w_colors.error != ParsingError::None)
+            {
+                report_invalid(
+                    pattern,
+                    get_parsing_error_message(pattern_w_colors.error));
+                return nullptr;
+            }
+
+            const Pattern pattern_wo_colors = parse_pattern(pattern, true);
+
+            std::unique_ptr<RuntimePatternFormatter> formatter{
+                new RuntimePatternFormatter{}
+            };
+            formatter->_fmt_str_w_colors = pattern_w_colors.to_string_view();
+            formatter->_fmt_str_wo_colors = pattern_wo_colors.to_string_view();
+
+            for (size_t i = 0; i < pattern_w_colors.field_count; i++)
+            {
+                const PatternField& parsed = pattern_w_colors.fields[i];
+                Field& field = formatter->_fields.emplace_back();
+                field.type = parsed.type;
+                field.spec = parsed.spec;
+                append_unescaped(
+                    field.before,
+                    pattern.substr(parsed.before_start, parsed.before_length));
+                append_unescaped(
+                    field.after,
+                    pattern.substr(parsed.after_start, parsed.after_length));
+            }
+
+            formatter->check_fmt_str();
+            return formatter;
+        }
+        catch (const std::exception& e)
+        {
+            report_invalid(pattern, e.what());
+            return nullptr;
+        }
+    }
+
+    void format(const LogEventData& data, std::string& out) const override
+    {
+        format_impl<false>(data, out, ColorConfig{}); // Dummy color config
+    }
+
+    void format_colored(const LogEventData& data, std::string& out,
+                        const ColorConfig& colors) const override
+    {
+        format_impl<true>(data, out, colors);
+    }
+
+  private:
+    using ArgStore = fmt::dynamic_format_arg_store<fmt::format_context>;
+
+    struct Field
+    {
+        PatternFieldType type;
+        PatternFieldSpec spec;
+
+        // Text around the value, used only by the Surround spec
+        std::string before;
+        std::string after;
+
+        // Buffer for field types that need to be formatted
+        mutable std::string buffer;
+    };
+
+    RuntimePatternFormatter() = default;
+
+    static void report_invalid(const std::string_view pattern,
+                               const char* reason)
+    {
+        diagnostics::report(papper::diagnostics::DiagnosticLevel::Error,
+                            "Invalid pattern: %s. The pattern was \"%.*s\"",
+                            reason,
+                            static_cast<int>(pattern.size()),
+                            pattern.data());
+    }
+
+    // Makes a test call to fmt::vformat_to to check if the format string is
+    // correct, will throw if not
+    void check_fmt_str() const
+    {
+        ArgStore args;
+        for (const Field& field : _fields)
+        {
+            if (field.type == PatternFieldType::Line)
+            {
+                args.push_back(uint32_t{ 0 });
+            }
+            else if (field.spec == PatternFieldSpec::TimeNS)
+            {
+                args.push_back(int64_t{ 0 });
+            }
+            else
+            {
+                args.push_back(std::string_view{});
+                if (field.spec == PatternFieldSpec::TimeHMSus
+                    || field.spec == PatternFieldSpec::TimeHMSns)
+                {
+                    args.push_back(int64_t{ 0 });
+                }
+            }
+        }
+
+        std::string out;
+        fmt::vformat_to(std::back_inserter(out), _fmt_str_w_colors, args);
+    }
+
+    template <bool UseColors>
+    void format_impl(const LogEventData& data, std::string& out,
+                     const ColorConfig& colors) const
+    {
+        _args.clear();
+        for (const Field& field : _fields)
+        {
+            push_arg<UseColors>(field, data, colors);
+        }
+
+        fmt::vformat_to(std::back_inserter(out),
+                        UseColors ? _fmt_str_w_colors : _fmt_str_wo_colors,
+                        _args);
+    }
+
+    template <bool UseColors>
+    void push_arg(const Field& field, const LogEventData& data,
+                  const ColorConfig& colors) const
+    {
+        switch (field.type)
+        {
+        case PatternFieldType::Level:
+            _args.push_back(get_level_name(field.spec, data.level));
+            break;
+        case PatternFieldType::Tags:
+            field.buffer.clear();
+            if (data.tags.n_tags() > 0)
+            {
+                field.buffer += field.before;
+                append_tags(field.buffer, data.tags);
+                field.buffer += field.after;
+            }
+            _args.push_back(std::string_view{ field.buffer });
+            break;
+        case PatternFieldType::NamedFields:
+            field.buffer.clear();
+            if (!data.named_fields.empty())
+            {
+                field.buffer += field.before;
+                append_fields<false>(field.buffer, data.named_fields);
+                field.buffer += field.after;
+            }
+            _args.push_back(std::string_view{ field.buffer });
+            break;
+        case PatternFieldType::ThreadName:
+            _args.push_back(data.thread_name);
+            break;
+        case PatternFieldType::Date:
+            _args.push_back(get_date(field.spec, data.timepoint));
+            break;
+        case PatternFieldType::Time:
+            push_time_args(field.spec, data.timepoint);
+            break;
+        case PatternFieldType::File:
+            _args.push_back(field.spec == PatternFieldSpec::FileNameOnly
+                                ? get_file_name(data.filename)
+                                : data.filename);
+            break;
+        case PatternFieldType::Function:
+            _args.push_back(data.function_name);
+            break;
+        case PatternFieldType::Line:
+            _args.push_back(data.linenumber);
+            break;
+        case PatternFieldType::Message:
+            _args.push_back(data.message);
+            break;
+        case PatternFieldType::Color: {
+            if constexpr (UseColors)
+            {
+                _args.push_back(get_level_color(colors, data.level));
+            }
+            break;
+        }
+        }
+    }
+
+    void push_time_args(const PatternFieldSpec spec,
+                        const TimePoint& timepoint) const
+    {
+        if (spec == PatternFieldSpec::TimeNS)
+        {
+            _args.push_back(static_cast<int64_t>(
+                timepoint.utc_time.time_since_epoch().count()));
+            return;
+        }
+
+        _args.push_back(get_hms_text<TimeZone::Local>(timepoint));
+        if (spec == PatternFieldSpec::TimeHMSus)
+        {
+            _args.push_back(get_subsecond_part<std::chrono::microseconds>(
+                timepoint.in_local_time()));
+        }
+        else if (spec == PatternFieldSpec::TimeHMSns)
+        {
+            _args.push_back(get_subsecond_part<std::chrono::nanoseconds>(
+                timepoint.in_local_time()));
+        }
+    }
+
+    static std::string_view get_level_name(const PatternFieldSpec spec,
+                                           const LogLevel level)
+    {
+        switch (spec)
+        {
+        case PatternFieldSpec::LevelPadded:
+            return level_to_name_padded(level);
+
+        case PatternFieldSpec::LevelShort:
+            return level_to_name_short(level);
+        default:
+            return level_to_name_normal(level);
+        }
+    }
+
+    static std::string_view get_date(const PatternFieldSpec spec,
+                                     const TimePoint& timepoint)
+    {
+        constexpr TimeZone zone = TimeZone::Local;
+
+        switch (spec)
+        {
+        case PatternFieldSpec::DateMDY:
+            return get_date_text<zone, DateLayout::MDY>(timepoint);
+        case PatternFieldSpec::DateYMDSlash:
+            return get_date_text<zone, DateLayout::YMDSlash>(timepoint);
+        case PatternFieldSpec::DateMDYSlash:
+            return get_date_text<zone, DateLayout::MDYSlash>(timepoint);
+        default:
+            return get_date_text<zone, DateLayout::YMD>(timepoint);
+        }
+    }
+
+  private:
+    std::string _fmt_str_w_colors;
+    std::string _fmt_str_wo_colors;
+    std::vector<Field> _fields;
+    mutable ArgStore _args;
 };
 
 }

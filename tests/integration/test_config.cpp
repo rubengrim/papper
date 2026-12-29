@@ -295,14 +295,13 @@ TEST_SUITE("Config")
                       utc.time_since_epoch().count()));
         }
 
-        SUBCASE("long pattern with raised limits")
+        SUBCASE("long pattern")
         {
             sink->set_formatter<
                 "{message}{message}{message}{message}{message}"
                 "{message}{message}{message}{message}{message}"
                 "{message}{message}{message}{message}{message}"
-                "{message}{message}{message}{message}{message}",
-                20>();
+                "{message}{message}{message}{message}{message}">();
             PAPPER_INFO("ab");
             sync_backend();
             std::string expected;

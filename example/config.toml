@@ -1,0 +1,40 @@
+[backend]
+sleep_duration_ns = 200
+flush_interval_ms = 2000
+clock_resync_interval_ms = 500
+
+[sink_defaults]
+min_level = "info"
+formatter.type = "PatternFormatter" 
+formatter.pattern = "{time:HMSns} {tags} {message}"
+
+[[sink]]
+name = "console"
+type = "ConsoleSink"
+filter = "any_of(tag1,tag2) && none_of(tag3)"
+
+[[sink]]
+name = "fsink2"
+type = "FileSink"
+file = "out2.log"
+formatter.type = "PatternFormatter" 
+formatter.pattern = "{time:HMSns} {tags} {message} {namedfields}"
+filter = "any_of(tag1,tag2) && none_of(tag3)"
+
+[[sink]]
+name = "fsink_json"
+type = "FileSink"
+file = "json.log"
+formatter.type = "JsonFormatter"
+formatter.config = {
+    timestamp = "@timestamp",
+    level = "loglevel",
+    flatten_named_fields = true
+}    
+min_level = "warn"
+
+# Says that tag1 should be made exclusive to the sink with name fsink
+[[exclusive_tag]]
+name = "tag1"
+exclusive_to = [ "fsink" ]
+

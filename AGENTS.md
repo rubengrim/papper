@@ -53,7 +53,7 @@ since it is never to be included by users.
 - Sinks (`sink.h`, `detail/sink_store.h`): `SinkStore` owns all sinks and the
   defaults for new ones. Creating a sink does not activate it. That takes
   `set_sinks()` or `register_sink()`. `remove_sink()` deactivates a sink and
-  removes it from the store. Available sinks are ConsoleSink and FileSink
+  removes it from the store. Available sinks are ConsoleSink and FileSink.
 - Formatters (`detail/formatter.h`): Every sink has a formatter which formats 
   log events to text. There are currently two available formatters: PatternFormatter 
   which writes log events according to a pattern string (parsed at compile time), and
@@ -99,6 +99,8 @@ be self-explanatory as much as possible
   `sync_backend()` to wait for the calling thread's events. Don't use sleeps
   for synchronization. `BackendStaller` stalls the backend, for example to fill
   a queue.
-- Run with `--sanitize thread` after touching the queue, frontend, backend,
+- IMPORTANT: Generally after a code change, it is fine to only run tests in the
+  basic configuration, i.e. with clang (or gcc if clang is not available) and without 
+  a sanitizer. Only run with `--sanitize thread` after touching the queue, frontend, backend,
   control events or sink store, and `--sanitize address` after touching codecs
-  or memory ownership.
+  or memory ownership. Avoid running tests in parallell because that heats up my computer.

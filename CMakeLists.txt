@@ -15,6 +15,10 @@ FetchContent_MakeAvailable(fmt)
 
 set(PAPPER_MAX_TAGS_PER_EVENT 16 CACHE STRING
   "Maximum number of tags in a log call or tag filter")
+set(PAPPER_MAX_PATTERN_FIELDS 32 CACHE STRING
+  "Maximum number of fields in a formatter pattern")
+set(PAPPER_MAX_PATTERN_LENGTH 1024 CACHE STRING
+  "Maximum length of a formatter pattern once expanded into a format string")
 option(PAPPER_DISABLE_DIAGNOSTICS
   "Don't report papper's internal warnings and errors" OFF)
 
@@ -42,6 +46,8 @@ target_compile_options(papper PRIVATE -Wall -Wextra)
 target_compile_definitions(papper
   PUBLIC
     PAPPER_MAX_TAGS_PER_EVENT=${PAPPER_MAX_TAGS_PER_EVENT}
+    PAPPER_MAX_PATTERN_FIELDS=${PAPPER_MAX_PATTERN_FIELDS}
+    PAPPER_MAX_PATTERN_LENGTH=${PAPPER_MAX_PATTERN_LENGTH}
     $<$<BOOL:${PAPPER_DISABLE_DIAGNOSTICS}>:PAPPER_DISABLE_DIAGNOSTICS>
 )
 

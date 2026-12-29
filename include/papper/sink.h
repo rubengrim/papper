@@ -89,14 +89,11 @@ class Sink
         set_formatter(std::make_unique<T>(std::move(formatter)));
     }
 
-    template <detail::StaticString PatternStr, size_t MaxFields = 16,
-              size_t MaxFmtStrLen = 1000>
+    template <detail::StaticString PatternStr>
     auto set_formatter()
     {
         set_formatter(
-            std::make_unique<detail::PatternFormatter<PatternStr,
-                                                      MaxFields,
-                                                      MaxFmtStrLen>>());
+            std::make_unique<detail::PatternFormatter<PatternStr>>());
     }
 
     void set_colors(const ColorConfig& colors)

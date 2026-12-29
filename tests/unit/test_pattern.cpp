@@ -8,12 +8,14 @@
 
 #include "papper/color.h"
 #include "papper/detail/pattern_formatter.h"
+#include "papper/diagnostics.h"
 #include "papper/log_event.h"
 #include "papper/tag.h"
 
 using namespace papper;
 using papper::detail::ParsingError;
 using papper::detail::PatternFormatter;
+using papper::detail::RuntimePatternFormatter;
 
 namespace
 {
@@ -60,10 +62,25 @@ std::string without_newline(std::string text)
 }
 
 template <detail::StaticString Pattern>
+constexpr std::string_view to_sv()
+{
+    return { Pattern.data.data(), Pattern.size };
+}
+
+// Both helpers below also check that RuntimePatternFormatter gives the same
+// result, so every test that uses them covers both formatters
+template <detail::StaticString Pattern>
 std::string format(const LogEventData& event)
 {
     std::string out;
     PatternFormatter<Pattern>{}.format(event, out);
+
+    const auto runtime = RuntimePatternFormatter::create(to_sv<Pattern>());
+    REQUIRE(runtime);
+    std::string runtime_out;
+    runtime->format(event, runtime_out);
+    CHECK(runtime_out == out);
+
     return without_newline(out);
 }
 
@@ -73,15 +90,33 @@ std::string format_colored(const LogEventData& event,
 {
     std::string out;
     PatternFormatter<Pattern>{}.format_colored(event, out, colors);
+
+    const auto runtime = RuntimePatternFormatter::create(to_sv<Pattern>());
+    REQUIRE(runtime);
+    std::string runtime_out;
+    runtime->format_colored(event, runtime_out, colors);
+    CHECK(runtime_out == out);
+
     return without_newline(out);
 }
 
-template <detail::StaticString Pattern, size_t MaxFields = 16,
-          size_t MaxFmtStrLen = 1000>
+template <detail::StaticString Pattern>
 constexpr ParsingError parse_error()
 {
-    return detail::parse_pattern<Pattern, MaxFields, MaxFmtStrLen>(false)
-        .error;
+    return detail::parse_pattern(to_sv<Pattern>(), false).error;
+}
+
+// Repeats a pattern Count times, to test the limits
+template <size_t Count, size_t N>
+constexpr auto repeat(const char (&text)[N])
+{
+    constexpr size_t length = N - 1; // Without the null terminator
+    char result[Count * length + 1] = {};
+    for (size_t i = 0; i < Count * length; i++)
+    {
+        result[i] = text[i % length];
+    }
+    return detail::StaticString<Count * length>(result);
 }
 
 } // namespace
@@ -144,10 +179,31 @@ TEST_SUITE("Pattern")
                       == ParsingError::InvalidFieldSyntax);
         static_assert(parse_error<"{level:padded:short}">()
                       == ParsingError::InvalidFieldSyntax);
-        static_assert(parse_error<"{message}{line}{file}", 2>()
+    }
+
+    TEST_CASE("pattern limits")
+    {
+        constexpr size_t max_fields = PAPPER_MAX_PATTERN_FIELDS;
+        static_assert(parse_error<repeat<max_fields>("{line}")>()
+                      == ParsingError::None);
+        static_assert(parse_error<repeat<max_fields + 1>("{line}")>()
                       == ParsingError::TooManyFields);
-        static_assert(parse_error<"{message}{line}", 16, 3>()
+
+        // The newline at the end also counts
+        constexpr size_t max_length = PAPPER_MAX_PATTERN_LENGTH - 1;
+        static_assert(parse_error<repeat<max_length>("x")>()
+                      == ParsingError::None);
+        static_assert(parse_error<repeat<max_length + 1>("x")>()
                       == ParsingError::ExceedsMaxFmtStrLen);
+
+        std::string expected;
+        for (size_t i = 0; i < max_fields; i++)
+        {
+            expected += "42";
+        }
+        CHECK(format<repeat<max_fields>("{line}")>(make_event()) == expected);
+        CHECK(format<repeat<max_length>("x")>(make_event())
+              == std::string(max_length, 'x'));
     }
 
     TEST_CASE("plain text and escaped braces")
@@ -553,18 +609,74 @@ TEST_SUITE("Pattern")
         CHECK(out == "prefix: hello world\n");
     }
 
-    TEST_CASE("long patterns with custom limits")
+    TEST_CASE("runtime patterns: invalid patterns are reported")
     {
-        const auto event = make_event();
-        // 20 fields would not fit in the default of 16
-        std::string out;
-        PatternFormatter<
-            "{line}{line}{line}{line}{line}{line}{line}{line}{line}"
-            "{line}{line}{line}{line}{line}{line}{line}{line}{line}"
-            "{line}{line}",
-            20>{}
-            .format(event, out);
-        CHECK(out == "4242424242424242424242424242424242424242\n");
+        static int n_errors;
+        static std::string last_error;
+        n_errors = 0;
+        const auto previous = detail::diagnostics::diagnostic_handler.exchange(
+            [](diagnostics::DiagnosticLevel level, const char* msg) noexcept {
+                n_errors += level == diagnostics::DiagnosticLevel::Error;
+                last_error = msg;
+            });
+
+        std::string too_many_fields;
+        for (size_t i = 0; i <= PAPPER_MAX_PATTERN_FIELDS; i++)
+        {
+            too_many_fields += "{line}";
+        }
+
+        const std::string patterns[] = {
+            "{message",
+            "message}",
+            "{}",
+            "{nope}",
+            "{level:long}",
+            "{c:red,nope}",
+            "{message:}",
+            "{tags:[]}",
+            R"({tags:\n*})",
+            too_many_fields,
+            std::string(PAPPER_MAX_PATTERN_LENGTH, 'x'),
+            // Too long because of what the field expands into
+            std::string(PAPPER_MAX_PATTERN_LENGTH - 1, 'x') + "{line}",
+            // Widths that only fmt rejects
+            "{message:<99999999999999999999}",
+            "{message:<05}",
+        };
+
+        int expected_errors = 0;
+        for (const std::string& pattern : patterns)
+        {
+            CAPTURE(pattern);
+            CHECK(RuntimePatternFormatter::create(pattern) == nullptr);
+            CHECK(n_errors == ++expected_errors);
+        }
+
+        RuntimePatternFormatter::create("{nope}");
+        detail::diagnostics::diagnostic_handler.store(previous);
+        CHECK(last_error.find("unknown field type. The pattern was \"{nope}\"")
+              != std::string::npos);
+    }
+
+    TEST_CASE("runtime patterns: the formatter doesn't refer to the pattern")
+    {
+        std::string pattern = "{line}{tags: [*]} {message}";
+        const auto formatter = RuntimePatternFormatter::create(pattern);
+        REQUIRE(formatter);
+        pattern.assign(pattern.size(), '!');
+
+        // Formatting again must not leave anything behind from the last event
+        for (int i = 0; i < 2; i++)
+        {
+            std::string out = "prefix: ";
+            formatter->format(make_event(), out);
+            CHECK(out == "prefix: 42 [#net #db] hello world\n");
+
+            out.clear();
+            formatter->format(make_event(LogLevel::Info, no_tags), out);
+            CHECK(out == "42 hello world\n");
+        }
     }
 
 } // TEST_SUITE("Pattern")
